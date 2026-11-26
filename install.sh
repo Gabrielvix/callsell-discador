@@ -1,7 +1,7 @@
 #!/bin/bash
 # CallSell Discador - instala/atualiza o discador Issabel 5 com as correções CallSell.
 #
-#   curl -fsSL https://raw.githubusercontent.com/${CALLSELL_GITHUB:-ORG/callsell-discador}/main/install.sh | bash -s -- [opções]
+#   curl -fsSL https://raw.githubusercontent.com/${CALLSELL_GITHUB:-Gabrielvix/callsell-discador}/main/install.sh | bash -s -- [opções]
 #
 # Opções:
 #   --check               Só verifica e mostra o que seria feito (não altera nada)
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 CALLSELL_VERSION="1.1.0"
-CALLSELL_GITHUB="${CALLSELL_GITHUB:-ORG/callsell-discador}"
+CALLSELL_GITHUB="${CALLSELL_GITHUB:-Gabrielvix/callsell-discador}"
 CALLSELL_REF="${CALLSELL_REF:-main}"
 UPSTREAM_URL="https://github.com/ISSABELPBX/callcenter-issabel5.git"
 UPSTREAM_COMMIT="7b1b772"

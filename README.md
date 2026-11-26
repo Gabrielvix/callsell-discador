@@ -8,13 +8,13 @@ Correções de desempenho e agressividade para o discador **callcenter-issabel5*
 
 ```bash
 # Verificar o que seria feito (não altera nada)
-curl -fsSL https://raw.githubusercontent.com/ORG/callsell-discador/main/install.sh | bash -s -- --check
+curl -fsSL https://raw.githubusercontent.com/Gabrielvix/callsell-discador/main/install.sh | bash -s -- --check
 
 # Aplicar (sem reiniciar serviços)
-curl -fsSL https://raw.githubusercontent.com/ORG/callsell-discador/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Gabrielvix/callsell-discador/main/install.sh | bash
 
 # Aplicar e reiniciar (desloga agentes: use fora do expediente)
-curl -fsSL https://raw.githubusercontent.com/ORG/callsell-discador/main/install.sh | bash -s -- --reiniciar
+curl -fsSL https://raw.githubusercontent.com/Gabrielvix/callsell-discador/main/install.sh | bash -s -- --reiniciar
 ```
 
 Em servidor zerado (Issabel 5 instalado, sem call center), o script instala o
@@ -37,7 +37,7 @@ Rollback: `bash install.sh --rollback /var/backups/callsell-discador/<data>`.
 | `0005` próximos números | Seleção dos números a discar sem `UNION`/filesort da tabela inteira (237 ms → ~1 ms por ciclo); checagem de campanha esgotada por existência (`LIMIT 1`) em vez de `COUNT(*)`. |
 | `0006` modo preditivo | Previsão de agentes que vão liberar a partir das durações reais da campanha (últimas 500 em 7 dias): para cada agente em conversa há `t` s, P(terminar no tempo médio de atendimento \| já durou `t`). O ganho é o maior `k` com P(≥ `k` agentes livres) ≥ `dialer.qos`. Substitui o modelo exponencial, que contava vendas longas como "liberando". |
 | `sql/001` índices | Índices em `calls` para limpezas, monitoramento, ASR, agendadas e seleção de próximos números. |
-| `sql/002` config | Padrões `dialer.overcommit=1` e `dialer.forzar_sobrecolocar=8` (não sobrescreve valores existentes). |
+| `sql/002` config | Padrões `dialer.overcommit=1`, `dialer.forzar_sobrecolocar=8` e `dialer.predictivo=1` (não sobrescreve valores existentes). |
 | `conf/mariadb` | Buffer pool de 1G, 300 conexões, slow log em `/var/log/mariadb/slow.log`. Requer reinício do MariaDB. |
 | retenção da CEL | `/usr/local/sbin/callsell-cel-retencao`, diário às 03:30: apaga em lotes (pela chave primária) eventos de `asteriskcdrdb.cel` mais antigos que `DIAS` de `/etc/callsell/cel-retencao.conf` (padrão 30; `0` desativa). A CDR não é tocada. |
 
