@@ -1,0 +1,56 @@
+# CallSell Discador
+
+Correções de desempenho e agressividade para o discador **callcenter-issabel5**
+(Issabel 5 / Rocky 8 / Asterisk 16), aplicadas sobre o upstream fixado no commit
+`7b1b772` (v5.5.40).
+
+## Instalação
+
+```bash
+# Verificar o que seria feito (não altera nada)
+curl -fsSL https://raw.githubusercontent.com/ORG/callsell-discador/main/install.sh | bash -s -- --check
+
+# Aplicar (sem reiniciar serviços)
+curl -fsSL https://raw.githubusercontent.com/ORG/callsell-discador/main/install.sh | bash
+
+# Aplicar e reiniciar (desloga agentes: use fora do expediente)
+curl -fsSL https://raw.githubusercontent.com/ORG/callsell-discador/main/install.sh | bash -s -- --reiniciar
+```
+
+Em servidor zerado (Issabel 5 instalado, sem call center), o script instala o
+`callcenter-issabel5` no commit fixado e aplica as correções. Em servidor já
+instalado, aplica apenas os patches pendentes (registrados em
+`/opt/issabel/dialer/.callsell-patches`).
+
+Cada execução gera um backup em `/var/backups/callsell-discador/<data>/`.
+Rollback: `bash install.sh --rollback /var/backups/callsell-discador/<data>`.
+
+## O que é aplicado
+
+| Item | Efeito |
+|---|---|
+| `0001` orçamento de discagem | Chamadas pendentes passam a ser descontadas em unidade de chamadas (alvo = agentes livres × fator), não de agentes. Elimina o "serrote" que zerava a discagem e o paliativo de trocar a fila. |
+| `0001` `dialer.forzar_sobrecolocar` | O campo "Force more calls per agent" passa a valer: máximo de chamadas por agente livre (0/1 = teto antigo de 5). |
+| `0002` limpezas a cada 30s | UPDATEs de chamadas órfãs deixam de rodar a cada ciclo de 3s. |
+| `0003` ressincronização da fila | `QueueStatus` leve a cada 30s corrige agentes "presos" como ocupados no espelho de filas. Divergências viram `WARN` no log. |
+| `0004` logs | Linhas `DEBUG`/`TIMING` só com `dialer.debug` ligado (~90 MB/dia a menos). |
+| `sql/001` índices | Índices em `calls` para limpezas, monitoramento, ASR e agendadas. |
+| `sql/002` config | Padrões `dialer.overcommit=1` e `dialer.forzar_sobrecolocar=8` (não sobrescreve valores existentes). |
+| `conf/mariadb` | Buffer pool de 1G, 300 conexões, slow log em `/var/log/mariadb/slow.log`. Requer reinício do MariaDB. |
+
+## Ajuste de agressividade
+
+Em **Call Center > Configuração**, "Force more calls per agent" define o máximo
+de chamadas simultâneas por agente livre. O fator efetivo é `min(N, 1/ASR)`,
+com o ASR dos últimos 30 min da campanha. Exige "overcommit" ligado. A mudança
+vale em até 15s, sem reiniciar. `max_canales` da campanha continua sendo o teto
+absoluto de canais.
+
+## Regenerar os patches
+
+```bash
+git clone https://github.com/ISSABELPBX/callcenter-issabel5.git /tmp/cc && cd /tmp/cc
+git checkout 7b1b772 && git am --directory=setup/dialer_process/dialer /caminho/callsell-discador/patches/dialer/*.patch
+# editar, commitar e exportar:
+git format-patch --relative=setup/dialer_process/dialer -o /caminho/callsell-discador/patches/dialer 7b1b772..HEAD
+```
