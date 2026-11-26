@@ -1,0 +1,213 @@
+#!/bin/bash
+# CallSell Discador - instala/atualiza o discador Issabel 5 com as correções CallSell.
+#
+#   curl -fsSL https://raw.githubusercontent.com/${CALLSELL_GITHUB:-ORG/callsell-discador}/main/install.sh | bash -s -- [opções]
+#
+# Opções:
+#   --check               Só verifica e mostra o que seria feito (não altera nada)
+#   --reiniciar           Reinicia o issabeldialer (e o MariaDB se o .cnf mudou) ao final.
+#                         ATENÇÃO: reiniciar o discador desloga os agentes. Use fora do expediente.
+#   --sem-mariadb-cnf     Não instala o tuning do MariaDB
+#   --rollback DIR        Restaura o backup DIR (/var/backups/callsell-discador/<data>)
+#   -h, --help            Ajuda
+set -euo pipefail
+
+CALLSELL_VERSION="1.0.0"
+CALLSELL_GITHUB="${CALLSELL_GITHUB:-ORG/callsell-discador}"
+CALLSELL_REF="${CALLSELL_REF:-main}"
+UPSTREAM_URL="https://github.com/ISSABELPBX/callcenter-issabel5.git"
+UPSTREAM_COMMIT="7b1b772"
+DIALER_DIR="${DIALER_DIR:-/opt/issabel/dialer}"
+BACKUP_ROOT="/var/backups/callsell-discador"
+CNF_DEST="/etc/my.cnf.d/99-callsell.cnf"
+
+MODE="apply"; RESTART=false; WITH_CNF=true; ROLLBACK_DIR=""
+CNF_CHANGED=false
+
+log()  { echo -e "\033[1;32m[callsell]\033[0m $*"; }
+warn() { echo -e "\033[1;33m[callsell] AVISO:\033[0m $*" >&2; }
+die()  { echo -e "\033[1;31m[callsell] ERRO:\033[0m $*" >&2; exit 1; }
+
+usage() {
+    cat <<EOF
+CallSell Discador $CALLSELL_VERSION
+Uso: install.sh [--check] [--reiniciar] [--sem-mariadb-cnf] [--rollback DIR]
+  --check            só verifica, não altera nada
+  --reiniciar        reinicia issabeldialer (e MariaDB se o .cnf mudou); desloga agentes
+  --sem-mariadb-cnf  não instala o tuning do MariaDB
+  --rollback DIR     restaura um backup de $BACKUP_ROOT
+EOF
+}
+
+parse_args() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --check) MODE="check" ;;
+            --reiniciar) RESTART=true ;;
+            --sem-mariadb-cnf) WITH_CNF=false ;;
+            --rollback) MODE="rollback"; ROLLBACK_DIR="${2:-}"; shift ;;
+            -h|--help) usage; exit 0 ;;
+            *) die "opção desconhecida: $1" ;;
+        esac
+        shift
+    done
+}
+
+# Diretório do pacote: o checkout local, ou um download do GitHub quando executado via curl | bash.
+resolve_pkg_dir() {
+    local self="${BASH_SOURCE[0]:-}"
+    if [ -n "$self" ] && [ -f "$self" ] && ls "$(dirname "$self")"/patches/dialer/*.patch >/dev/null 2>&1; then
+        PKG_DIR="$(cd "$(dirname "$self")" && pwd)"
+        return
+    fi
+    PKG_DIR="/usr/src/callsell-discador"
+    log "Baixando pacote ${CALLSELL_GITHUB}@${CALLSELL_REF} em ${PKG_DIR}"
+    command -v git >/dev/null || dnf -y install git
+    rm -rf "$PKG_DIR"
+    git clone -q --depth 1 -b "$CALLSELL_REF" "https://github.com/${CALLSELL_GITHUB}.git" "$PKG_DIR"
+}
+
+preflight() {
+    [ "$(id -u)" -eq 0 ] || die "execute como root"
+    grep -q "release 8" /etc/redhat-release 2>/dev/null || warn "testado apenas em Rocky/Alma 8"
+    rpm -q issabel-framework >/dev/null 2>&1 || die "Issabel 5 não encontrado"
+    for c in patch php mysql systemctl; do command -v "$c" >/dev/null || die "comando ausente: $c"; done
+    MYSQL_ROOT_PWD="$(sed -n 's/^mysqlrootpwd=//p' /etc/issabel.conf 2>/dev/null || true)"
+    [ -n "$MYSQL_ROOT_PWD" ] || die "mysqlrootpwd não encontrado em /etc/issabel.conf"
+    MYCNF="$(mktemp)"; chmod 600 "$MYCNF"
+    printf '[client]\nuser=root\npassword=%s\n' "$MYSQL_ROOT_PWD" > "$MYCNF"
+    trap 'rm -f "$MYCNF"' EXIT
+}
+
+sql() { mysql --defaults-extra-file="$MYCNF" "$@"; }
+
+install_base_dialer() {
+    if [ -f "$DIALER_DIR/CampaignProcess.class.php" ]; then
+        log "Discador base encontrado em $DIALER_DIR"
+        return
+    fi
+    [ "$MODE" = "check" ] && { log "[check] instalaria callcenter-issabel5 @ $UPSTREAM_COMMIT"; return; }
+    log "Instalando callcenter-issabel5 @ $UPSTREAM_COMMIT"
+    command -v git >/dev/null || dnf -y install git
+    rm -rf /usr/src/callcenter-issabel5
+    git clone -q "$UPSTREAM_URL" /usr/src/callcenter-issabel5
+    git -C /usr/src/callcenter-issabel5 checkout -q "$UPSTREAM_COMMIT"
+    bash /usr/src/callcenter-issabel5/build/5.0/install-issabel-callcenter.sh --local
+}
+
+backup() {
+    BACKUP_DIR="$BACKUP_ROOT/$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$BACKUP_DIR"
+    tar -C "$(dirname "$DIALER_DIR")" -czf "$BACKUP_DIR/dialer.tgz" \
+        --exclude='dialerd.log*' --exclude='dialerd.pid' "$(basename "$DIALER_DIR")"
+    if [ -f "$CNF_DEST" ]; then cp -a "$CNF_DEST" "$BACKUP_DIR/"; fi
+    mysqldump --defaults-extra-file="$MYCNF" --no-data call_center > "$BACKUP_DIR/call_center-schema.sql"
+    log "Backup em $BACKUP_DIR"
+}
+
+# Os patches formam uma série (cada um depende dos anteriores). A série pendente é
+# aplicada e validada numa cópia temporária; só depois toca o diretório real.
+apply_patches() {
+    local state="$DIALER_DIR/.callsell-patches" p name pending=()
+    for p in "$PKG_DIR"/patches/dialer/*.patch; do
+        name="$(basename "$p")"
+        grep -qxF "$name" "$state" 2>/dev/null && { log "patch já aplicado: $name"; continue; }
+        pending+=("$p")
+    done
+    [ ${#pending[@]} -eq 0 ] && { log "nenhum patch pendente"; return; }
+
+    local stage; stage="$(mktemp -d)"
+    tar -C "$DIALER_DIR" --exclude='dialerd.log*' -cf - . | tar -C "$stage" -xf -
+    for p in "${pending[@]}"; do
+        patch -d "$stage" -p1 -s -f --no-backup-if-mismatch < "$p" >/dev/null \
+            || { rm -rf "$stage"; die "patch não aplica: $(basename "$p") (discador difere do upstream $UPSTREAM_COMMIT)"; }
+    done
+    local f
+    for f in "$stage"/*.php; do
+        php -l "$f" >/dev/null || { rm -rf "$stage"; die "erro de sintaxe após patches: $(basename "$f")"; }
+    done
+    rm -rf "$stage"
+
+    if [ "$MODE" = "check" ]; then
+        for p in "${pending[@]}"; do log "[check] aplicaria $(basename "$p") (validado em cópia)"; done
+        return
+    fi
+    for p in "${pending[@]}"; do
+        patch -d "$DIALER_DIR" -p1 -s --no-backup-if-mismatch < "$p"
+        basename "$p" >> "$state"
+        log "aplicado: $(basename "$p")"
+    done
+    chown -R asterisk:asterisk "$DIALER_DIR"
+    echo "$CALLSELL_VERSION" > "$DIALER_DIR/.callsell-version"
+}
+
+apply_sql() {
+    local s
+    for s in "$PKG_DIR"/sql/*.sql; do
+        if [ "$MODE" = "check" ]; then log "[check] executaria $(basename "$s")"; continue; fi
+        log "SQL: $(basename "$s")"
+        sql < "$s" >/dev/null
+    done
+}
+
+apply_mariadb_cnf() {
+    $WITH_CNF || return 0
+    local src="$PKG_DIR/conf/mariadb/99-callsell.cnf"
+    cmp -s "$src" "$CNF_DEST" 2>/dev/null && { log "tuning do MariaDB já instalado"; return; }
+    if [ "$MODE" = "check" ]; then log "[check] instalaria $CNF_DEST"; return; fi
+    install -m 0644 "$src" "$CNF_DEST"
+    install -m 0644 "$PKG_DIR/conf/logrotate/callsell-mariadb-slow" /etc/logrotate.d/callsell-mariadb-slow
+    touch /var/log/mariadb/slow.log && chown mysql:mysql /var/log/mariadb/slow.log
+    CNF_CHANGED=true
+    log "tuning do MariaDB instalado em $CNF_DEST"
+}
+
+restart_services() {
+    [ "$MODE" = "check" ] && return
+    if ! $RESTART; then
+        warn "serviços NÃO reiniciados. Fora do expediente, execute:"
+        $CNF_CHANGED && warn "  systemctl restart mariadb   (reinicia também o issabeldialer)"
+        warn "  systemctl restart issabeldialer"
+        return
+    fi
+    if $CNF_CHANGED; then
+        log "reiniciando MariaDB"
+        systemctl restart mariadb
+    fi
+    log "reiniciando issabeldialer"
+    systemctl restart issabeldialer
+    sleep 5
+    systemctl is-active --quiet issabeldialer || die "issabeldialer não subiu; veja journalctl -u issabeldialer"
+}
+
+restore_dialer() {
+    local dir="$1"
+    tar -C "$(dirname "$DIALER_DIR")" -xzf "$dir/dialer.tgz"
+    chown -R asterisk:asterisk "$DIALER_DIR"
+}
+
+rollback() {
+    [ -f "$ROLLBACK_DIR/dialer.tgz" ] || die "backup inválido: $ROLLBACK_DIR"
+    restore_dialer "$ROLLBACK_DIR"
+    if [ -f "$ROLLBACK_DIR/99-callsell.cnf" ]; then cp -a "$ROLLBACK_DIR/99-callsell.cnf" "$CNF_DEST"; else rm -f "$CNF_DEST"; fi
+    log "rollback do código e do .cnf concluído (índices SQL mantidos: são inofensivos)"
+    CNF_CHANGED=true
+    restart_services
+}
+
+main() {
+    parse_args "$@"
+    preflight
+    if [ "$MODE" = "rollback" ]; then rollback; exit 0; fi
+    resolve_pkg_dir
+    log "CallSell Discador $CALLSELL_VERSION (modo: $MODE)"
+    install_base_dialer
+    [ "$MODE" = "apply" ] && backup
+    apply_patches
+    apply_sql
+    apply_mariadb_cnf
+    restart_services
+    log "concluído"
+}
+
+if [ "${BASH_SOURCE[0]:-$0}" = "$0" ]; then main "$@"; fi

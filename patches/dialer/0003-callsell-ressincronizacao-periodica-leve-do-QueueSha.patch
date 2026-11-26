@@ -1,0 +1,126 @@
+From a8be8a69bfb57379bb7e15e4251bc3a5367c1341 Mon Sep 17 00:00:00 2001
+From: callsell <dev@callsell.local>
+Date: Thu, 26 Nov 2026 17:53:07 -0300
+Subject: [PATCH 3/4] callsell: ressincronizacao periodica leve do QueueShadow
+
+---
+ AMIEventProcess.class.php | 37 +++++++++++++++++++++++++++++++++++++
+ QueueShadow.class.php     | 26 ++++++++++++++++++++++++++
+ 2 files changed, 63 insertions(+)
+
+diff --git a/AMIEventProcess.class.php b/AMIEventProcess.class.php
+index dab8bb0..44d3896 100644
+--- a/AMIEventProcess.class.php
++++ b/AMIEventProcess.class.php
+@@ -23,6 +23,11 @@
+   +----------------------------------------------------------------------+
+   $Id: AMIEventProcess.class.php, Thu 21 Nov 2019 03:39:13 PM EST, nicolas@issabel.com
+ */
++
++// Segundos entre resincronizaciones del estado de miembros de colas
++// Seconds between queue member state resynchronizations
++define('INTERVALO_QSYNC', 30);
++
+ class AMIEventProcess extends TuberiaProcess
+ {
+     private $DEBUG = FALSE; // VERDADERO si se activa la depuración
+@@ -87,6 +92,14 @@ class AMIEventProcess extends TuberiaProcess
+      * the connection to Asterisk is lost. */
+     private $_pendiente_QueueStatus = NULL;
+ 
++    /* QueueStatus periódico que sólo corrige Status/Paused de los miembros
++     * en QueueShadow, sin la verificación de pertenencia del QueueStatus
++     * completo.
++     * EN: periodic QueueStatus that only corrects the members' Status/Paused
++     * in QueueShadow, without the membership check of the full QueueStatus. */
++    private $_tmp_actionid_qsync = NULL;
++    private $_iTimestampUltimoQSync = 0;
++
+     private $_tmp_actionid_agents = NULL;
+     private $_tmp_estadoLoginAgente = NULL;
+ 
+@@ -195,6 +208,17 @@ class AMIEventProcess extends TuberiaProcess
+             }
+         }
+ 
++        if (!is_null($this->_ami) && !$this->_finalizandoPrograma &&
++            is_null($this->_tmp_actionid_queuestatus) &&
++            time() - $this->_iTimestampUltimoQSync >= INTERVALO_QSYNC) {
++            $this->_iTimestampUltimoQSync = time();
++            $this->_tmp_actionid_qsync = 'QSync-'.posix_getpid().'-'.time();
++            $this->_ami->asyncQueueStatus(
++                array($this, '_cb_QueueStatus'),
++                array(),
++                NULL, $this->_tmp_actionid_qsync);
++        }
++
+         // Verificar si se ha reiniciado Asterisk en medio de procesamiento
+         // Verify if Asterisk has restarted during processing
+         if (!is_null($this->_ami) && $this->_bReinicioAsterisk) {
+@@ -4152,6 +4176,13 @@ Uniqueid: 1429642067.241008
+             );
+         }
+ 
++        if (!is_null($this->_tmp_actionid_qsync) && isset($params['ActionID']) &&
++            $params['ActionID'] == $this->_tmp_actionid_qsync) {
++            $params['Location'] = isset($params['Location'])?$params['Location']:$params['Interface'];
++            $this->_queueshadow->sincronizarMiembro($params);
++            return;
++        }
++
+         if (is_null($this->_tmp_actionid_queuestatus)) return;
+         if ($params['ActionID'] != $this->_tmp_actionid_queuestatus) return;
+ 
+@@ -4202,6 +4233,12 @@ Uniqueid: 1429642067.241008
+             );
+         }
+ 
++        if (!is_null($this->_tmp_actionid_qsync) && isset($params['ActionID']) &&
++            $params['ActionID'] == $this->_tmp_actionid_qsync) {
++            $this->_tmp_actionid_qsync = NULL;
++            return;
++        }
++
+         if (is_null($this->_tmp_actionid_queuestatus)) return;
+         if ($params['ActionID'] != $this->_tmp_actionid_queuestatus) return;
+ 
+diff --git a/QueueShadow.class.php b/QueueShadow.class.php
+index 9a633e0..c2845fc 100644
+--- a/QueueShadow.class.php
++++ b/QueueShadow.class.php
+@@ -103,6 +103,32 @@ class QueueShadow
+         }
+     }
+ 
++    /**
++     * Corregir Status/Paused de un miembro conocido con la respuesta de un
++     * QueueStatus periódico. No agrega ni quita miembros.
++     * Correct Status/Paused of a known member with the reply of a periodic
++     * QueueStatus. Does not add or remove members.
++     */
++    function sincronizarMiembro($params)
++    {
++        $q = $params['Queue'];
++        $m = $params['Location'];
++        if (!isset($this->_queues[$q]['members'][$m])) return;
++
++        $miembro =& $this->_queues[$q]['members'][$m];
++        $bPaused = ($params['Paused'] != 0);
++        if ($miembro['Status'] != $params['Status'] || $miembro['Paused'] != $bPaused) {
++            $this->_log->output('WARN: '.__METHOD__.": miembro $m en cola $q desincronizado: ".
++                'Status '.$this->_getStatusName($miembro['Status']).' -> '.$this->_getStatusName($params['Status']).
++                ', Paused '.(int)$miembro['Paused'].' -> '.(int)$bPaused.
++                " | EN: member $m in queue $q out of sync, corrected");
++            $miembro['Status'] = $params['Status'];
++            $miembro['Paused'] = $bPaused;
++        }
++        if (!is_null($miembro['LinkStart']) && $params['Status'] == AST_DEVICE_NOT_INUSE)
++            $miembro['LinkStart'] = NULL;
++    }
++
+     function msg_QueueEntry($params)
+     {
+         $this->_queues[$params['Queue']]['callers']++;
+-- 
+2.43.7
+

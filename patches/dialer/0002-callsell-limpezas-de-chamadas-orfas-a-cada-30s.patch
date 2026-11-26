@@ -1,0 +1,68 @@
+From 8ba35321c8498e819851b77b22f603582f8cc623 Mon Sep 17 00:00:00 2001
+From: callsell <dev@callsell.local>
+Date: Thu, 26 Nov 2026 17:52:25 -0300
+Subject: [PATCH 2/4] callsell: limpezas de chamadas orfas a cada 30s
+
+---
+ CampaignProcess.class.php | 29 ++++++++++++++++++++---------
+ 1 file changed, 20 insertions(+), 9 deletions(-)
+
+diff --git a/CampaignProcess.class.php b/CampaignProcess.class.php
+index abab848..705573d 100644
+--- a/CampaignProcess.class.php
++++ b/CampaignProcess.class.php
+@@ -29,6 +29,8 @@ define('INTERVALO_REVISION_CAMPANIAS', 3);
+ // Segundos durante los que se reutiliza el factor de sobre-colocación por campaña
+ // Seconds during which the per-campaign overcommit factor is reused
+ define('CACHE_FACTOR_SOBRECOLOCACION', 15);
++// Segundos entre limpiezas de llamadas huérfanas / Seconds between orphaned-call cleanups
++define('INTERVALO_LIMPIEZA_HUERFANAS', 30);
+ 
+ class CampaignProcess extends TuberiaProcess
+ {
+@@ -52,6 +54,7 @@ class CampaignProcess extends TuberiaProcess
+                                                         // Last campaign review
+     private $_iTimestampUltimaRevisionConfig = 0;       // Última revisión de configuración
+     private $_cacheFactorSobrecolocacion = array();     // [id_campaign => array(timestamp, factor)]
++    private $_iTimestampUltimaLimpieza = 0;             // Última limpieza de llamadas huérfanas
+                                                         // Last configuration review
+ 
+     // Lista de campañas y colas que ya fueron avisadas a AMIEventProcess
+@@ -529,17 +532,25 @@ class CampaignProcess extends TuberiaProcess
+              * later due to a DB exception. */
+             $this->_iTimestampUltimaRevisionCampanias = $iTimestamp;
+ 
+-            // Clean up orphaned Placing calls (timeout-based)
+-            // Limpiar llamadas Placing huérfanas (basado en timeout)
+-            $this->_cleanOrphanedPlacingCalls();
++            /* Los timeouts de estas limpiezas son de minutos u horas: no hace
++             * falta recorrer la tabla calls en cada ciclo de 3 segundos.
++             * EN: these cleanups have minute- or hour-long timeouts: there is
++             * no need to go through the calls table on every 3-second cycle. */
++            if ($iTimestamp - $this->_iTimestampUltimaLimpieza >= INTERVALO_LIMPIEZA_HUERFANAS) {
++                $this->_iTimestampUltimaLimpieza = $iTimestamp;
+ 
+-            // Clean up orphaned connected calls (timeout-based)
+-            // Limpiar llamadas conectadas huérfanas (basado en timeout)
+-            $this->_cleanOrphanedConnectedCalls();
++                // Clean up orphaned Placing calls (timeout-based)
++                // Limpiar llamadas Placing huérfanas (basado en timeout)
++                $this->_cleanOrphanedPlacingCalls();
+ 
+-            // Settle undialed calls whose dialing window has passed
+-            // Cerrar llamadas no marcadas cuya ventana de marcado pasó
+-            $this->_settleExpiredWindowCalls();
++                // Clean up orphaned connected calls (timeout-based)
++                // Limpiar llamadas conectadas huérfanas (basado en timeout)
++                $this->_cleanOrphanedConnectedCalls();
++
++                // Settle undialed calls whose dialing window has passed
++                // Cerrar llamadas no marcadas cuya ventana de marcado pasó
++                $this->_settleExpiredWindowCalls();
++            }
+ 
+             $sFecha = date('Y-m-d', $iTimestamp);
+             $sHora = date('H:i:s', $iTimestamp);
+-- 
+2.43.7
+

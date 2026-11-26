@@ -1,0 +1,655 @@
+From f74e209c31713432c5a37e4038397b2118b27253 Mon Sep 17 00:00:00 2001
+From: callsell <dev@callsell.local>
+Date: Thu, 26 Nov 2026 17:53:46 -0300
+Subject: [PATCH 4/4] callsell: logs DEBUG/TIMING somente com dialer.debug
+ ativo
+
+---
+ AMIEventProcess.class.php | 78 +++++++++++++++++++--------------------
+ CampaignProcess.class.php | 58 ++++++++++++++---------------
+ ECCPConn.class.php        | 10 ++---
+ QueueShadow.class.php     |  8 ++--
+ 4 files changed, 77 insertions(+), 77 deletions(-)
+
+diff --git a/AMIEventProcess.class.php b/AMIEventProcess.class.php
+index 44d3896..ea454e9 100644
+--- a/AMIEventProcess.class.php
++++ b/AMIEventProcess.class.php
+@@ -661,7 +661,7 @@ class AMIEventProcess extends TuberiaProcess
+             switch ($listaECCP[3]) {
+             case 'AgentLogin':
+                 if ($this->DEBUG) {
+-                    $this->_log->output("DEBUG: AgentLogin({$listaECCP[4]}) detectado | EN: AgentLogin({$listaECCP[4]}) detected");
++                    if ($this->DEBUG) $this->_log->output("DEBUG: AgentLogin({$listaECCP[4]}) detectado | EN: AgentLogin({$listaECCP[4]}) detected");
+                 }
+                 $a = $this->_listaAgentes->buscar('agentchannel', $listaECCP[4]);
+                 if (is_null($a)) {
+@@ -673,12 +673,12 @@ class AMIEventProcess extends TuberiaProcess
+                         $params['Response'], $params['Uniqueid'], $params['Channel']);
+                     if ($params['Response'] == 'Success') {
+                         if ($this->DEBUG) {
+-                            $this->_log->output("DEBUG: AgentLogin({$listaECCP[4]}) ".
++                            if ($this->DEBUG) $this->_log->output("DEBUG: AgentLogin({$listaECCP[4]}) ".
+                                 "llamada contestada, esperando clave de agente... | EN: call answered, waiting for agent password...");
+                         }
+                     } else {
+                         if ($this->DEBUG) {
+-                            $this->_log->output("DEBUG: AgentLogin({$listaECCP[4]}) ".
++                            if ($this->DEBUG) $this->_log->output("DEBUG: AgentLogin({$listaECCP[4]}) ".
+                                 "llamada ha fallado. | EN: call has failed.");
+                         }
+                     }
+@@ -693,7 +693,7 @@ class AMIEventProcess extends TuberiaProcess
+             case 'QueueMemberAdded':
+                 /* Nada que hacer */
+                 /* Nothing to do */
+-                $this->_log->output("DEBUG: ".__METHOD__.": QueueMemberAdded detectado | EN: QueueMemberAdded detected");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": QueueMemberAdded detectado | EN: QueueMemberAdded detected");
+                 return TRUE;
+             default:
+                 $this->_log->output("ERR: ".__METHOD__.": no se ha implementado soporte ECCP para: {$sKey} | EN: ECCP support not implemented for: {$sKey}");
+@@ -723,7 +723,7 @@ class AMIEventProcess extends TuberiaProcess
+         if ($a->estado_consola != 'logging') return FALSE;
+         $a->respuestaLoginAgente('Failure', NULL, NULL);
+         if ($this->DEBUG) {
+-            $this->_log->output("DEBUG: AgentLogin({$a->channel}) cuelga antes de ".
++            if ($this->DEBUG) $this->_log->output("DEBUG: AgentLogin({$a->channel}) cuelga antes de ".
+                 "introducir contraseña | EN: hangs up before entering password");
+         }
+         return TRUE;
+@@ -1279,7 +1279,7 @@ class AMIEventProcess extends TuberiaProcess
+         // === TIMESTAMP TRACKER: Finalize Transferencia Entry ===
+         $fEntryMicrotime = microtime(TRUE);
+         $fEntryTime = date('Y-m-d H:i:s.', (int)$fEntryMicrotime) . sprintf('%03d', ($fEntryMicrotime - (int)$fEntryMicrotime) * 1000);
+-        $this->_log->output("TIMING: ".__METHOD__.": [ENTER] Agent=$sAgente, microtime=$fEntryMicrotime, time=$fEntryTime | ES: Iniciando finalización de transferencia");
++        if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [ENTER] Agent=$sAgente, microtime=$fEntryMicrotime, time=$fEntryTime | ES: Iniciando finalización de transferencia");
+ 
+         $a = $this->_listaAgentes->buscar('agentchannel', $sAgente);
+         if (is_null($a)) {
+@@ -1296,14 +1296,14 @@ class AMIEventProcess extends TuberiaProcess
+         // If call was on hold, clear hold state first so holdexit event is sent
+         // before AgentUnlinked. This ensures frontend properly resets hold state.
+         if ($a->llamada->status == 'OnHold') {
+-            $this->_log->output("DEBUG: ".__METHOD__." call was on hold - clearing hold state before finalization");
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." call was on hold - clearing hold state before finalization");
+             $a->llamada->atxfer_hold = FALSE;
+             $a->llamada->llamadaRegresaHold($this->_ami, microtime(TRUE));
+         }
+ 
+         // === TIMESTAMP TRACKER: Before Transfer Release ===
+         $fBeforeFinalize = microtime(TRUE);
+-        $this->_log->output("TIMING: ".__METHOD__.": [BEFORE_TRANSFER_RELEASE] Agent=$sAgente, has_call=".(is_null($a->llamada)?'NO':'YES').", call_uniqueid=".(is_null($a->llamada)?'NULL':$a->llamada->uniqueid).", microtime=$fBeforeFinalize | ES: Antes de liberar agente para transferencia");
++        if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [BEFORE_TRANSFER_RELEASE] Agent=$sAgente, has_call=".(is_null($a->llamada)?'NO':'YES').", call_uniqueid=".(is_null($a->llamada)?'NULL':$a->llamada->uniqueid).", microtime=$fBeforeFinalize | ES: Antes de liberar agente para transferencia");
+ 
+         // Release source agent but keep call alive in _listaLlamadas
+         // so msg_Link() can re-link it to the target agent
+@@ -1312,7 +1312,7 @@ class AMIEventProcess extends TuberiaProcess
+         // === TIMESTAMP TRACKER: After Transfer Release ===
+         $fAfterFinalize = microtime(TRUE);
+         $fElapsed = ($fAfterFinalize - $fBeforeFinalize) * 1000;
+-        $this->_log->output("TIMING: ".__METHOD__.": [AFTER_TRANSFER_RELEASE] Agent=$sAgente, elapsed_ms=".round($fElapsed,3).", agent_call_null=".(is_null($a->llamada)?'YES':'NO').", microtime=$fAfterFinalize | ES: Después de liberar agente para transferencia");
++        if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [AFTER_TRANSFER_RELEASE] Agent=$sAgente, elapsed_ms=".round($fElapsed,3).", agent_call_null=".(is_null($a->llamada)?'YES':'NO').", microtime=$fAfterFinalize | ES: Después de liberar agente para transferencia");
+ 
+         // Defensive cleanup: when this is reached via the web-console
+         // "Complete Transfer" path (Agent-type attended transfer completing
+@@ -1426,13 +1426,13 @@ class AMIEventProcess extends TuberiaProcess
+                 $iNumEspera++;
+                 if ($this->DEBUG) {
+                 	$iEspera = time() - $llamada->timestamp_originatestart;
+-                    $this->_log->output("DEBUG: ".__METHOD__.": llamada {$llamada->actionid} ".
++                    if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": llamada {$llamada->actionid} ".
+                         "espera respuesta desde hace $iEspera segundos. | EN: call {$llamada->actionid} has been waiting for response for $iEspera seconds.");
+                 }
+             }
+         }
+         if ($this->DEBUG && $iNumEspera > 0) {
+-        	$this->_log->output("DEBUG: ".__METHOD__.": en campaña en cola $queue todavía ".
++        	if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": en campaña en cola $queue todavía ".
+                 "quedan $iNumEspera llamadas pendientes de OriginateResponse. | EN: in campaign for queue $queue there are still $iNumEspera calls pending OriginateResponse.");
+         }
+         $this->_tuberia->enviarRespuesta($sFuente, $iNumEspera);
+@@ -2475,7 +2475,7 @@ Uniqueid: 1429642067.241008
+         if (isset($params['Channel']) &&
+             preg_match('#^(Local/.+@[[:alnum:]-]+)-[\dabcdef]+(,|;)(1|2)$#', $params['Channel'], $regs)) {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": se ha creado pata {$regs[3]} de llamada {$regs[1]} | EN: created leg {$regs[3]} of call {$regs[1]}");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": se ha creado pata {$regs[3]} de llamada {$regs[1]} | EN: created leg {$regs[3]} of call {$regs[1]}");
+             }
+             $llamada = $this->_listaLlamadas->buscar('dialstring', $regs[1]);
+             if (!is_null($llamada)) {
+@@ -2483,7 +2483,7 @@ Uniqueid: 1429642067.241008
+                     // Pata 1, se requiere para los eventos Link/Join
+                     $llamada->uniqueid = $params['Uniqueid'];
+                     if ($this->DEBUG) {
+-                        $this->_log->output("DEBUG: ".__METHOD__.": Llamada localizada, Uniqueid={$params['Uniqueid']} | EN: Call located, Uniqueid={$params['Uniqueid']}");
++                        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": Llamada localizada, Uniqueid={$params['Uniqueid']} | EN: Call located, Uniqueid={$params['Uniqueid']}");
+                     }
+                 } elseif ($regs[3] == '2') {
+                     /* Pata 2, se requiere para recuperar razón de llamada
+@@ -2493,7 +2493,7 @@ Uniqueid: 1429642067.241008
+                     $llamada->AuxChannels[$params['Uniqueid']] = array();
+                     $llamada->registerAuxChannels();
+                     if ($this->DEBUG) {
+-                        $this->_log->output("DEBUG: ".__METHOD__.": Llamada localizada canal auxiliar Uniqueid={$params['Uniqueid']} | EN: Call located auxiliary channel Uniqueid={$params['Uniqueid']}");
++                        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": Llamada localizada canal auxiliar Uniqueid={$params['Uniqueid']} | EN: Call located auxiliary channel Uniqueid={$params['Uniqueid']}");
+                     }
+                 }
+             }
+@@ -2553,7 +2553,7 @@ Uniqueid: 1429642067.241008
+             	$llamada->AuxChannels[$destUniqueID]['Dial'] = $params;
+                 $llamada->registerAuxChannels();
+                 if ($this->DEBUG) {
+-                    $this->_log->output("DEBUG: ".__METHOD__.": encontrado canal auxiliar para llamada: {$llamada->actionid} | EN: found auxiliary channel for call: {$llamada->actionid}");
++                    if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": encontrado canal auxiliar para llamada: {$llamada->actionid} | EN: found auxiliary channel for call: {$llamada->actionid}");
+                 }
+ 
+                 if (strpos($params['Destination'], 'Local/') !== 0) {
+@@ -2579,7 +2579,7 @@ Uniqueid: 1429642067.241008
+ 
+                         if ($bCanalPrevioColgado) {
+                         	if ($this->DEBUG) {
+-                        		$this->_log->output("DEBUG: ".__METHOD__.": canal ".
++                        		if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": canal ".
+                                     "auxiliar previo para llamada {$llamada->actionid} ".
+                                     "ha colgado, se renueva. | EN: previous auxiliary channel for call {$llamada->actionid} has hung up, renewing.");
+                         	}
+@@ -2712,8 +2712,8 @@ Uniqueid: 1429642067.241008
+         /* if (is_null($a) || $a->estado_consola == 'logged-out') { // Original line */
+        if (is_null($a)) {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin($sAgente) no iniciado por programa, no se hace nada. | EN: AgentLogin($sAgente) not started by program, doing nothing.");
+-                $this->_log->output("DEBUG: ".__METHOD__.": EXIT OnAgentlogin | EN: EXIT OnAgentlogin");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin($sAgente) no iniciado por programa, no se hace nada. | EN: AgentLogin($sAgente) not started by program, doing nothing.");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": EXIT OnAgentlogin | EN: EXIT OnAgentlogin");
+             }
+             return FALSE;
+         }
+@@ -2748,8 +2748,8 @@ Uniqueid: 1429642067.241008
+             }
+         } else {
+         	if ($this->DEBUG) {
+-        		$this->_log->output("DEBUG: ".__METHOD__.": AgentLogin($sAgente) duplicado (múltiples colas), ignorando | EN: duplicate AgentLogin($sAgente) (multiple queues), ignoring");
+-                $this->_log->output("DEBUG: ".__METHOD__.": EXIT OnAgentlogin | EN: EXIT OnAgentlogin");
++        		if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin($sAgente) duplicado (múltiples colas), ignorando | EN: duplicate AgentLogin($sAgente) (multiple queues), ignoring");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": EXIT OnAgentlogin | EN: EXIT OnAgentlogin");
+         	}
+         }
+     }
+@@ -2779,8 +2779,8 @@ Uniqueid: 1429642067.241008
+ 
+         if (is_null($a)) {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin({$sAgente}) no iniciado por programa, no se hace nada. | EN: AgentLogin({$sAgente}) not started by program, doing nothing.");
+-                $this->_log->output("DEBUG: ".__METHOD__.": EXIT OnAgentlogoff | EN: EXIT OnAgentlogoff");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin({$sAgente}) no iniciado por programa, no se hace nada. | EN: AgentLogin({$sAgente}) not started by program, doing nothing.");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": EXIT OnAgentlogoff | EN: EXIT OnAgentlogoff");
+             }
+             return FALSE;
+         }
+@@ -2795,11 +2795,11 @@ Uniqueid: 1429642067.241008
+         if ($a->estado_consola == 'logged-in') {
+             if ($a->type == 'Agent') {
+                 if ($this->DEBUG) {
+-                    $this->_log->output("DEBUG: ".__METHOD__.": QueueMemberRemoved({$params['Location']}) , ignorando... | EN: QueueMemberRemoved({$params['Location']}), ignoring...");
++                    if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": QueueMemberRemoved({$params['Location']}) , ignorando... | EN: QueueMemberRemoved({$params['Location']}), ignoring...");
+                 }
+             } elseif ($a->hayColasDinamicasLogoneadas()) {
+                 if ($this->DEBUG) {
+-                    $this->_log->output("DEBUG: ".__METHOD__.": QueueMemberRemoved({$params['Location']}) todavía quedan colas pendientes, ignorando... | EN: there are still queues pending, ignoring...");
++                    if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": QueueMemberRemoved({$params['Location']}) todavía quedan colas pendientes, ignorando... | EN: there are still queues pending, ignoring...");
+                 }
+             } else {
+                 $this->_ejecutarLogoffAgente($params['Location'], $a,
+@@ -2807,13 +2807,13 @@ Uniqueid: 1429642067.241008
+             }
+         } else {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": QueueMemberRemoved({$params['Location']}) en estado no-logoneado, ignorando... | EN: QueueMemberRemoved({$params['Location']}) in non-logged-in state, ignoring...");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": QueueMemberRemoved({$params['Location']}) en estado no-logoneado, ignorando... | EN: QueueMemberRemoved({$params['Location']}) in non-logged-in state, ignoring...");
+             }
+         }
+ 
+         if ($this->_finalizandoPrograma) $this->_verificarFinalizacionLlamadas();
+         if ($this->DEBUG) {
+-            $this->_log->output("DEBUG: ".__METHOD__.": SALIDA QueueMemberRemoved | EN: EXIT QueueMemberRemoved");
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": SALIDA QueueMemberRemoved | EN: EXIT QueueMemberRemoved");
+         }
+         return FALSE;
+     }
+@@ -3113,7 +3113,7 @@ Uniqueid: 1429642067.241008
+         * a new uniqueid was assigned. */
+         if (!is_null($llamada) && $llamada->status == 'OnHold') {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": identificada llamada ".
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": identificada llamada ".
+                     "que regresa de HOLD {$llamada->actualchannel}, ".
+                     "agentchannel={$sChannel} actualAgentChannel={$sAgentChannel} se quita estado OnHold...".
+                     " | EN: identified call returning from HOLD {$llamada->actualchannel}, ".
+@@ -3153,7 +3153,7 @@ Uniqueid: 1429642067.241008
+         if (!is_null($sNuevo_Uniqueid) && $llamada->uniqueid != $sNuevo_Uniqueid) {
+             if (!is_null($llamada->agente_agendado) && $llamada->agente_agendado->channel == $sChannel) {
+                 if ($this->DEBUG) {
+-                    $this->_log->output("DEBUG: ".__METHOD__.": identificada llamada agendada ".
++                    if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": identificada llamada agendada ".
+                         "{$llamada->channel}, cambiado Uniqueid a {$sNuevo_Uniqueid}".
+                         " | EN: identified scheduled call ".
+                         "{$llamada->channel}, changed Uniqueid to {$sNuevo_Uniqueid}");
+@@ -3172,7 +3172,7 @@ Uniqueid: 1429642067.241008
+                 $llamada->uniqueid = $sNuevo_Uniqueid;
+             } else {
+                 if ($this->DEBUG) {
+-                    $this->_log->output("DEBUG: ".__METHOD__.": identificada ".
++                    if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": identificada ".
+                         "llamada que comparte un actualchannel={$llamada->actualchannel} ".
+                         "pero no regresa de HOLD ni es agendada, se ignora.".
+                         " | EN: identified call sharing actualchannel={$llamada->actualchannel} ".
+@@ -3997,8 +3997,8 @@ Uniqueid: 1429642067.241008
+ 
+         if (is_null($a) || $a->estado_consola == 'logged-out') {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin($sAgente) no iniciado por programa, no se hace nada. | EN: AgentLogin($sAgente) not initiated by program, no action taken.");
+-                $this->_log->output("DEBUG: ".__METHOD__.": SALIDA OnAgentlogin | EN: EXIT OnAgentlogin");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin($sAgente) no iniciado por programa, no se hace nada. | EN: AgentLogin($sAgente) not initiated by program, no action taken.");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": SALIDA OnAgentlogin | EN: EXIT OnAgentlogin");
+             }
+             return FALSE;
+         }
+@@ -4043,8 +4043,8 @@ Uniqueid: 1429642067.241008
+         $a = $this->_listaAgentes->buscar('agentchannel', $sAgente);
+         if (is_null($a)) {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin($sAgente) no iniciado por programa, no se hace nada. | EN: AgentLogin($sAgente) not initiated by program, no action taken.");
+-                $this->_log->output("DEBUG: ".__METHOD__.": SALIDA OnAgentlogoff | EN: EXIT OnAgentlogoff");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": AgentLogin($sAgente) no iniciado por programa, no se hace nada. | EN: AgentLogin($sAgente) not initiated by program, no action taken.");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": SALIDA OnAgentlogoff | EN: EXIT OnAgentlogoff");
+             }
+             return FALSE;
+         }
+@@ -4410,7 +4410,7 @@ Uniqueid: 1429642067.241008
+         $fQmsTime = date('Y-m-d H:i:s.', (int)$fQmsMicrotime) . sprintf('%03d', ($fQmsMicrotime - (int)$fQmsMicrotime) * 1000);
+         $sInterface = isset($params['Location']) ? $params['Location'] : (isset($params['Interface']) ? $params['Interface'] : 'UNKNOWN');
+         $iStatus = isset($params['Status']) ? $params['Status'] : -1;
+-        $this->_log->output("TIMING: ".__METHOD__.": [QMS_EVENT] Interface=$sInterface, Queue=".$params['Queue'].", Status=$iStatus, microtime=$fQmsMicrotime, time=$fQmsTime | ES: Evento QueueMemberStatus recibido");
++        if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [QMS_EVENT] Interface=$sInterface, Queue=".$params['Queue'].", Status=$iStatus, microtime=$fQmsMicrotime, time=$fQmsTime | ES: Evento QueueMemberStatus recibido");
+ 
+         if ($this->DEBUG) {
+             $this->_log->output('DEBUG: '.__METHOD__.
+@@ -4435,7 +4435,7 @@ Uniqueid: 1429642067.241008
+         if (!is_null($a)) {
+             // === TIMESTAMP TRACKER: Before updating agent queue status ===
+             $bHasCall = !is_null($a->llamada);
+-            $this->_log->output("TIMING: ".__METHOD__.": [BEFORE_UPDATE] Agent=$sAgente, has_internal_call=".($bHasCall?'YES':'NO').", queue_status=$iStatus | ES: Antes de actualizar estado en cola");
++            if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [BEFORE_UPDATE] Agent=$sAgente, has_internal_call=".($bHasCall?'YES':'NO').", queue_status=$iStatus | ES: Antes de actualizar estado en cola");
+ 
+             // TODO: existe $params['Paused'] que indica si está en pausa
+             // TODO: there is $params['Paused'] that indicates if paused
+@@ -4443,7 +4443,7 @@ Uniqueid: 1429642067.241008
+ 
+             // === TIMESTAMP TRACKER: After updating agent queue status ===
+             $fAfterUpdate = microtime(TRUE);
+-            $this->_log->output("TIMING: ".__METHOD__.": [AFTER_UPDATE] Agent=$sAgente, queue={$params['Queue']}, status=$iStatus, elapsed_ms=".round(($fAfterUpdate - $fQmsMicrotime) * 1000, 3)." | ES: Después de actualizar estado en cola");
++            if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [AFTER_UPDATE] Agent=$sAgente, queue={$params['Queue']}, status=$iStatus, elapsed_ms=".round(($fAfterUpdate - $fQmsMicrotime) * 1000, 3)." | ES: Después de actualizar estado en cola");
+ 
+             // If target agent has pending transfer reservation and device state resolved, clear it
+             // Si el agente destino tiene reserva de transferencia pendiente y el estado del dispositivo se resolvió, limpiarla
+@@ -4773,7 +4773,7 @@ Uniqueid: 1429642067.241008
+ 
+         if (is_null($sCanalLlamada)) {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": ParkeeChannel no encontrado en params | EN: ParkeeChannel not found in params");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": ParkeeChannel no encontrado en params | EN: ParkeeChannel not found in params");
+             }
+             return;
+         }
+@@ -4783,7 +4783,7 @@ Uniqueid: 1429642067.241008
+             $this->_log->output("DEBUG_HOLD: [" . date('Y-m-d H:i:s.') . substr(microtime(), 2, 3) .
+                 "] ParkedCall - Call NOT FOUND by actualchannel=$sCanalLlamada");
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.": llamada no encontrada para canal: $sCanalLlamada | EN: call not found for channel: $sCanalLlamada");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": llamada no encontrada para canal: $sCanalLlamada | EN: call not found for channel: $sCanalLlamada");
+             }
+             return;
+         }
+@@ -4800,7 +4800,7 @@ Uniqueid: 1429642067.241008
+                          (isset($params['Uniqueid']) ? $params['Uniqueid'] : NULL);
+ 
+         if ($this->DEBUG) {
+-            $this->_log->output("DEBUG: ".__METHOD__.": identificada llamada ".
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.": identificada llamada ".
+                 "enviada a HOLD {$llamada->actualchannel} en parkinglot ".
+                 "$parkingSpace, cambiado Uniqueid a $parkeeUniqueid ".
+                 "| EN: identified call sent to HOLD {$llamada->actualchannel} in parkinglot ".
+diff --git a/CampaignProcess.class.php b/CampaignProcess.class.php
+index 705573d..6a5ea6e 100644
+--- a/CampaignProcess.class.php
++++ b/CampaignProcess.class.php
+@@ -524,7 +524,7 @@ class CampaignProcess extends TuberiaProcess
+         $iTimestamp = time();
+         if ($iTimestamp - $this->_iTimestampUltimaRevisionCampanias >= INTERVALO_REVISION_CAMPANIAS) {
+ 
+-            $this->_log->output("DEBUG: ".__METHOD__." === CAMPAIGN REVIEW CYCLE STARTED === | === CICLO DE REVISION DE CAMPAÑAS INICIADO ===");
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." === CAMPAIGN REVIEW CYCLE STARTED === | === CICLO DE REVISION DE CAMPAÑAS INICIADO ===");
+ 
+             /* Se actualiza timestamp de revisión aquí por si no se puede
+              * actualizar más tarde debido a una excepción de DB.
+@@ -594,7 +594,7 @@ PETICION_CAMPANIAS_SALIENTES;
+             foreach ($listaCampanias['outgoing'] as $c) {
+                 $outgoingIds[] = $c['id'].'('.$c['name'].'/q'.$c['queue'].')';
+             }
+-            $this->_log->output("DEBUG: ".__METHOD__." Loaded ".count($listaCampanias['outgoing'])." outgoing campaigns: [".implode(', ', $outgoingIds)."] | Cargadas ".count($listaCampanias['outgoing'])." campañas salientes: [".implode(', ', $outgoingIds)."]");
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." Loaded ".count($listaCampanias['outgoing'])." outgoing campaigns: [".implode(', ', $outgoingIds)."] | Cargadas ".count($listaCampanias['outgoing'])." campañas salientes: [".implode(', ', $outgoingIds)."]");
+ 
+             // Desactivar todas las campañas que sigan activas y que hayan superado
+             // la fecha final de duración de campaña
+@@ -774,10 +774,10 @@ PETICION_CAMPANIAS_ENTRANTES;
+                     $this->_campaignIntentions[$campaignData['id']] = $normalizedAgents;
+ 
+                     // === TIMESTAMP TRACKER: Campaign Allocation Summary ===
+-                    $this->_log->output("TIMING: ".__METHOD__.": [CAMPAIGN_ALLOC] CampaignID={$campaignData['id']}, Queue={$campaignData['queue']}, Type=outgoing, free_agents=".count($normalizedAgents).", agents=[".implode(',', $normalizedAgents)."], microtime=$fCampMicrotime, time=$fCampTime | ES: Asignación de campaña");
++                    if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [CAMPAIGN_ALLOC] CampaignID={$campaignData['id']}, Queue={$campaignData['queue']}, Type=outgoing, free_agents=".count($normalizedAgents).", agents=[".implode(',', $normalizedAgents)."], microtime=$fCampMicrotime, time=$fCampTime | ES: Asignación de campaña");
+ 
+                     if ($this->DEBUG) {
+-                        $this->_log->output("DEBUG: ".__METHOD__.
++                        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                             " (campaign {$campaignData['id']} queue {$campaignData['queue']}) ".
+                             "Pass 1: wants agents [".implode(',', $normalizedAgents)."], max_canales=$maxCanales, active_calls=$activeCalls, effective_max=$effectiveMaxCanales | ".
+                             "(campaña {$campaignData['id']} cola {$campaignData['queue']}) ".
+@@ -787,9 +787,9 @@ PETICION_CAMPANIAS_ENTRANTES;
+             }
+ 
+             // Log Pass 1 summary
+-            $this->_log->output("DEBUG: ".__METHOD__." Pass 1 COMPLETE: ".count($this->_campaignIntentions)." campaigns with intentions, effective_max=".json_encode($this->_campaignMaxCanales).", raw_max=".json_encode($this->_campaignRawMaxCanales)." | Paso 1 COMPLETO: ".count($this->_campaignIntentions)." campañas con intenciones");
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." Pass 1 COMPLETE: ".count($this->_campaignIntentions)." campaigns with intentions, effective_max=".json_encode($this->_campaignMaxCanales).", raw_max=".json_encode($this->_campaignRawMaxCanales)." | Paso 1 COMPLETO: ".count($this->_campaignIntentions)." campañas con intenciones");
+             foreach ($this->_campaignIntentions as $cid => $agents) {
+-                $this->_log->output("DEBUG: ".__METHOD__." Pass 1 intentions: campaign $cid wants ".count($agents)." agents: [".implode(',', $agents)."], raw_max=".$this->_campaignRawMaxCanales[$cid].", effective_max=".$this->_campaignMaxCanales[$cid]." | Paso 1 intenciones: campaña $cid quiere ".count($agents)." agentes");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." Pass 1 intentions: campaign $cid wants ".count($agents)." agents: [".implode(',', $agents)."], raw_max=".$this->_campaignRawMaxCanales[$cid].", effective_max=".$this->_campaignMaxCanales[$cid]." | Paso 1 intenciones: campaña $cid quiere ".count($agents)." agentes");
+             }
+ 
+             // ============================================================
+@@ -799,9 +799,9 @@ PETICION_CAMPANIAS_ENTRANTES;
+             $this->_allocatedAgents = $this->_resolveAgentRotation($this->_campaignIntentions, $this->_campaignRawMaxCanales);
+ 
+             // Log allocation results
+-            $this->_log->output("DEBUG: ".__METHOD__." ALLOCATION COMPLETE | ASIGNACION COMPLETA:");
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." ALLOCATION COMPLETE | ASIGNACION COMPLETA:");
+             foreach ($this->_allocatedAgents as $cid => $agents) {
+-                $this->_log->output("DEBUG: ".__METHOD__." Allocated: campaign $cid gets ".count($agents)." agents: [".implode(',', $agents)."] | Asignado: campaña $cid obtiene ".count($agents)." agentes: [".implode(',', $agents)."]");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." Allocated: campaign $cid gets ".count($agents)." agents: [".implode(',', $agents)."] | Asignado: campaña $cid obtiene ".count($agents)." agentes: [".implode(',', $agents)."]");
+             }
+ 
+             // ============================================================
+@@ -859,7 +859,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+      */
+     private function _resolveAgentRotation($intentions, $maxCanales = array())
+     {
+-        $this->_log->output("DEBUG: ".__METHOD__." === ROTATION START === Input: ".count($intentions)." campaigns, maxCanales=".json_encode($maxCanales)." | === INICIO ROTACION === Entrada: ".count($intentions)." campañas");
++        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." === ROTATION START === Input: ".count($intentions)." campaigns, maxCanales=".json_encode($maxCanales)." | === INICIO ROTACION === Entrada: ".count($intentions)." campañas");
+ 
+         $allocated = array();
+         $allocationCount = array();  // Track how many agents allocated to each campaign
+@@ -888,10 +888,10 @@ PETICION_CAMPANIAS_ENTRANTES;
+                 $uniqueAgents[$agent] = $campaigns[0];
+             }
+         }
+-        $this->_log->output("DEBUG: ".__METHOD__." Agent map: ".count($uniqueAgents)." unique agents, ".count($sharedAgents)." shared agents | Mapa agentes: ".count($uniqueAgents)." únicos, ".count($sharedAgents)." compartidos");
++        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." Agent map: ".count($uniqueAgents)." unique agents, ".count($sharedAgents)." shared agents | Mapa agentes: ".count($uniqueAgents)." únicos, ".count($sharedAgents)." compartidos");
+         if (count($sharedAgents) > 0) {
+             foreach ($sharedAgents as $agent => $campaigns) {
+-                $this->_log->output("DEBUG: ".__METHOD__." Shared agent $agent wanted by campaigns: [".implode(',', $campaigns)."] | Agente compartido $agent querido por campañas: [".implode(',', $campaigns)."]");
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." Shared agent $agent wanted by campaigns: [".implode(',', $campaigns)."] | Agente compartido $agent querido por campañas: [".implode(',', $campaigns)."]");
+             }
+         }
+ 
+@@ -908,7 +908,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+                     $allocationCount[$campaignId]++;
+                 } else {
+                     if ($this->DEBUG) {
+-                        $this->_log->output("DEBUG: ".__METHOD__.
++                        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                             " agent $agent: campaign $campaignId reached max_canales=$limit, agent not allocated | ".
+                             "agente $agent: campaña $campaignId alcanzó max_canales=$limit, agente no asignado");
+                     }
+@@ -923,7 +923,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+                     $allocationCount[$winningCampaign]++;
+ 
+                     if ($this->DEBUG) {
+-                        $this->_log->output("DEBUG: ".__METHOD__.
++                        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                             " agent $agent shared by campaigns [".implode(',', $campaigns).
+                             "] -> assigned to campaign $winningCampaign (rotation) | ".
+                             "agente $agent compartido por campañas [".implode(',', $campaigns).
+@@ -931,7 +931,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+                     }
+                 } else {
+                     if ($this->DEBUG) {
+-                        $this->_log->output("DEBUG: ".__METHOD__.
++                        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                             " agent $agent shared by campaigns [".implode(',', $campaigns).
+                             "] -> all campaigns at max_canales, agent not allocated | ".
+                             "agente $agent compartido por campañas [".implode(',', $campaigns).
+@@ -982,7 +982,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+         $startIndex = $rotation['index'];
+         $winner = null;
+ 
+-        $this->_log->output("DEBUG: ".__METHOD__." agent $agent: rotation index=$startIndex, campaigns=[".implode(',', $campaigns)."] | agente $agent: índice rotación=$startIndex, campañas=[".implode(',', $campaigns)."]");
++        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." agent $agent: rotation index=$startIndex, campaigns=[".implode(',', $campaigns)."] | agente $agent: índice rotación=$startIndex, campañas=[".implode(',', $campaigns)."]");
+ 
+         // Try each campaign in rotation order until we find one with capacity
+         // Intentar cada campaña en orden de rotación hasta encontrar una con capacidad
+@@ -999,7 +999,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+ 
+                 if ($this->DEBUG && $i > 0) {
+                     // Log that we skipped some campaigns due to max_canales
+-                    $this->_log->output("DEBUG: ".__METHOD__.
++                    if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                         " agent $agent: skipped $i campaign(s) at max_canales, assigned to campaign $winner | ".
+                         "agente $agent: saltó $i campaña(s) en max_canales, asignado a campaña $winner");
+                 }
+@@ -1013,7 +1013,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+ 
+         if ($this->DEBUG) {
+             $winnerStr = is_null($winner) ? 'none' : $winner;
+-            $this->_log->output("DEBUG: ".__METHOD__.
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                 " agent $agent rotation: index={$rotation['index']}, ".
+                 "campaigns=[".implode(',', $campaigns)."], winner=$winnerStr | ".
+                 "agente $agent rotación: índice={$rotation['index']}, ".
+@@ -1246,7 +1246,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+                         ',share='.$this->_predictiveBoostShare[$id];
+                 }
+                 $listaCuotas = implode(' ', $parts);
+-                $this->_log->output("DEBUG: ".__METHOD__.
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                     " predictive share: queue=$sQueue, waiting=$iWaiting, total=$iT, campaigns=[$listaCuotas] | ".
+                     "reparto predictivo: cola=$sQueue, en_espera=$iWaiting, total=$iT, campañas=[$listaCuotas]");
+             }
+@@ -1263,7 +1263,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+     private function _processCampaignWithAllocation($infoCampania)
+     {
+         $campaignId = $infoCampania['id'];
+-        $this->_log->output("DEBUG: ".__METHOD__." === Processing campaign $campaignId ({$infoCampania['name']}) queue {$infoCampania['queue']} === | === Procesando campaña $campaignId ({$infoCampania['name']}) cola {$infoCampania['queue']} ===");
++        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." === Processing campaign $campaignId ({$infoCampania['name']}) queue {$infoCampania['queue']} === | === Procesando campaña $campaignId ({$infoCampania['name']}) cola {$infoCampania['queue']} ===");
+ 
+         $iTimeoutOriginate = $this->_configDB->dialer_timeout_originate;
+         if (is_null($iTimeoutOriginate) || $iTimeoutOriginate <= 0)
+@@ -1277,7 +1277,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+             : array();
+ 
+         $numAllocatedAgents = count($allocatedAgents);
+-        $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId: allocated $numAllocatedAgents agents: [".implode(',', $allocatedAgents)."] | campaña $campaignId: $numAllocatedAgents agentes asignados: [".implode(',', $allocatedAgents)."]");
++        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId: allocated $numAllocatedAgents agents: [".implode(',', $allocatedAgents)."] | campaña $campaignId: $numAllocatedAgents agentes asignados: [".implode(',', $allocatedAgents)."]");
+ 
+         // Build trunk dial pattern / Construir patrón de marcado de troncal
+         $datosTrunk = $this->_construirPlantillaMarcado($infoCampania['trunk']);
+@@ -1297,7 +1297,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+         $listaLlamadasAgendadas = $this->_actualizarLlamadasAgendables($infoCampania, $datosTrunk);
+         if ($numAllocatedAgents == 0 && count($listaLlamadasAgendadas) <= 0) {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__.
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                     " (campaign $campaignId queue {$infoCampania['queue']}) no agents allocated this cycle | ".
+                     "(campaña $campaignId cola {$infoCampania['queue']}) ningún agente asignado en este ciclo");
+             }
+@@ -1327,7 +1327,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+         $iNumLlamadasColocar += $iPredictiveBoost;
+ 
+         if ($iPredictiveBoost > 0 && $this->DEBUG) {
+-            $this->_log->output("DEBUG: ".__METHOD__.
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                 " (campaign $campaignId queue {$infoCampania['queue']}) ".
+                 "predictive boost: share=$iPredictiveBoost, total_calls=$iNumLlamadasColocar | ".
+                 "(campaña $campaignId cola {$infoCampania['queue']}) ".
+@@ -1379,7 +1379,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+         // Conteo final de llamadas = mínimo de ambos presupuestos
+         $iNumLlamadasColocar = min($iAgentBudget, $iChannelBudget);
+ 
+-        $this->_log->output("DEBUG: ".__METHOD__.
++        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+             " (campaign $campaignId queue {$infoCampania['queue']}) ".
+             "TWO-BUDGET: allocated=$numAllocatedAgents [".implode(',', $allocatedAgents)."], ".
+             "predictive_boost=$iPredictiveBoost, ".
+@@ -1400,7 +1400,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+ 
+         if (count($listaLlamadasAgendadas) <= 0 && $iNumLlamadasColocar <= 0) {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__." (campaign $campaignId queue ".
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." (campaign $campaignId queue ".
+                     "{$infoCampania['queue']}) no free agents or calls to place! | ".
+                     "(campaña $campaignId cola {$infoCampania['queue']}) sin agentes libres ni llamadas a colocar!");
+             }
+@@ -1413,7 +1413,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+         // Read calls to place / Leer llamadas a colocar
+         $listaLlamadas = $listaLlamadasAgendadas;
+         $iNumTotalLlamadas = count($listaLlamadas);
+-        $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId: FINAL iNumLlamadasColocar=$iNumLlamadasColocar, scheduled_calls=".count($listaLlamadasAgendadas)." | campaña $campaignId: FINAL llamadasAColocar=$iNumLlamadasColocar, llamadas_programadas=".count($listaLlamadasAgendadas));
++        if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId: FINAL iNumLlamadasColocar=$iNumLlamadasColocar, scheduled_calls=".count($listaLlamadasAgendadas)." | campaña $campaignId: FINAL llamadasAColocar=$iNumLlamadasColocar, llamadas_programadas=".count($listaLlamadasAgendadas));
+         if ($iNumLlamadasColocar > 0) {
+             $sFechaSys = date('Y-m-d');
+             $sHoraSys = date('H:i:s');
+@@ -1576,7 +1576,7 @@ SQL_LLAMADA_COLOCADA;
+             }
+             $sCadenaVar = $this->_construirCadenaVariables($listaVars);
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__." generating call | generando llamada\n".
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." generating call | generando llamada\n".
+                     "\tKey/Clave....... {$tupla['actionid']}\n" .
+                     "\tAgent/Agente...... ".(is_null($tupla['agent']) ? '(none/ninguno)' : $tupla['agent'].
+                         ($tupla['agent'] == $listaVars['AGENTCHANNEL'] ? '' : ' -> '.$listaVars['AGENTCHANNEL']))."\n" .
+@@ -2341,7 +2341,7 @@ PETICION_LLAMADAS_AGENTE;
+             $fASR = $tupla['exito'] / $tupla['total'];
+             $fFactor = min((float)$iMaxPorAgente, 1.0 / $fASR);
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: ".__METHOD__." (campaign $campaignId) ".
++                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." (campaign $campaignId) ".
+                     "in the last $iVentanaHistoria sec. {$tupla['exito']} of {$tupla['total']} ".
+                     "calls succeeded (ASR=".sprintf('%.2f', $fASR * 100)."%), ".
+                     "max per agent=$iMaxPorAgente, factor=".sprintf('%.2f', $fFactor)." | ".
+@@ -2363,7 +2363,7 @@ PETICION_LLAMADAS_AGENTE;
+         $result = is_null($count) ? 0 : (int)$count;
+ 
+         if ($this->DEBUG && $result > 0) {
+-            $this->_log->output("DEBUG: ".__METHOD__.
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__.
+                 " campaign $campaignId has $result active calls (Placing/Ringing/OnQueue/OnHold/Connected) | ".
+                 "campaña $campaignId tiene $result llamadas activas (Placing/Ringing/OnQueue/OnHold/Conectada)");
+         }
+@@ -2423,7 +2423,7 @@ PETICION_LLAMADAS_AGENTE;
+             $sth = $this->_db->prepare('UPDATE campaign SET estatus = "T" WHERE id = ? AND estatus = "A"');
+             $sth->execute(array($campaignId));
+         } elseif ($this->DEBUG) {
+-            $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId still has ".
++            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId still has ".
+                 "$iNumRemaining dialable row(s), stays Active | campaña $campaignId ".
+                 "aún tiene $iNumRemaining fila(s) marcable(s), sigue Activa");
+         }
+diff --git a/ECCPConn.class.php b/ECCPConn.class.php
+index c59ddb6..c3bba55 100644
+--- a/ECCPConn.class.php
++++ b/ECCPConn.class.php
+@@ -3785,7 +3785,7 @@ SQL_INSERTAR_AGENDAMIENTO;
+             // === TIMESTAMP TRACKER: Agent Transfer Release Timing ===
+             $fTransferMicrotime = microtime(TRUE);
+             $fTransferTime = date('Y-m-d H:i:s.', (int)$fTransferMicrotime) . sprintf('%03d', ($fTransferMicrotime - (int)$fTransferMicrotime) * 1000);
+-            $this->_log->output("TIMING: ".__METHOD__.": [TRANSFER_INIT] Source=$sAgente, Target=$sTargetAgent, microtime=$fTransferMicrotime, time=$fTransferTime | ES: Transferencia iniciada");
++            if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [TRANSFER_INIT] Source=$sAgente, Target=$sTargetAgent, microtime=$fTransferMicrotime, time=$fTransferTime | ES: Transferencia iniciada");
+             // Notify AMIEventProcess to release the source agent after transfer
+             $this->_tuberia->msg_AMIEventProcess_finalizarTransferencia($sAgente);
+             $this->_log->output('INFO: '.__METHOD__.": Transferencia de agente completada con éxito | EN: INFO: ".__METHOD__.": Agent transfer completed successfully - Source: $sAgente, Target: $sTargetAgent");
+@@ -4056,7 +4056,7 @@ SQL_INSERTAR_AGENDAMIENTO;
+         // Obtener la información de la llamada atendida por el agente
+         $infoLlamada = $this->_tuberia->AMIEventProcess_reportarInfoLlamadaAtendida($sAgente);
+         if ($this->DEBUG) {
+-            $this->_log->output("DEBUG: unhold - infoLlamada/callInfo: ".print_r($infoLlamada, 1));
++            if ($this->DEBUG) $this->_log->output("DEBUG: unhold - infoLlamada/callInfo: ".print_r($infoLlamada, 1));
+         }
+         if (is_null($infoLlamada) || is_null($infoLlamada['callid'])) {
+             $this->_agregarRespuestaFallo($xml_unholdResponse, 417, 'Agent not in call');
+@@ -4066,7 +4066,7 @@ SQL_INSERTAR_AGENDAMIENTO;
+         // Si el agente no estaba en hold, se devuelve éxito sin hacer nada más
+         if (is_null($infoSeguimiento['id_audit_hold'])) {
+             if ($this->DEBUG) {
+-                $this->_log->output("DEBUG: unhold - agente no en hold, id_audit_hold es NULL | EN: agent not on hold, id_audit_hold is NULL");
++                if ($this->DEBUG) $this->_log->output("DEBUG: unhold - agente no en hold, id_audit_hold es NULL | EN: agent not on hold, id_audit_hold is NULL");
+             }
+             $xml_unholdResponse->addChild('success');
+             return $xml_response;
+@@ -4074,7 +4074,7 @@ SQL_INSERTAR_AGENDAMIENTO;
+ 
+         // Check if call is on hold and park_exten is available
+         if ($this->DEBUG) {
+-            $this->_log->output("DEBUG: unhold - verificando/checking park_exten, isset: ".isset($infoLlamada['park_exten']));
++            if ($this->DEBUG) $this->_log->output("DEBUG: unhold - verificando/checking park_exten, isset: ".isset($infoLlamada['park_exten']));
+         }
+         if (isset($infoLlamada['park_exten']) && !is_null($infoLlamada['park_exten'])) {
+ 
+@@ -4115,7 +4115,7 @@ SQL_INSERTAR_AGENDAMIENTO;
+                 }
+ 
+                 if ($this->DEBUG) {
+-                    $this->_log->output("DEBUG: intentando recuperar llamada | EN: attempting to retrieve call:\n".
++                    if ($this->DEBUG) $this->_log->output("DEBUG: intentando recuperar llamada | EN: attempting to retrieve call:\n".
+                         "\tChannel      =>  $sCanalOrigen\n".
+                         "\tExten        =>  {$infoLlamada['park_exten']}\n".
+                         "\tContext      =>  from-internal\n".
+diff --git a/QueueShadow.class.php b/QueueShadow.class.php
+index c2845fc..d9466a9 100644
+--- a/QueueShadow.class.php
++++ b/QueueShadow.class.php
+@@ -393,7 +393,7 @@ class QueueShadow
+         // === TIMESTAMP TRACKER: Queue Info Entry ===
+         $fQueueMicrotime = microtime(TRUE);
+         $fQueueTime = date('Y-m-d H:i:s.', (int)$fQueueMicrotime) . sprintf('%03d', ($fQueueMicrotime - (int)$fQueueMicrotime) * 1000);
+-        $this->_log->output("TIMING: ".__METHOD__.": [QUEUE_CHECK] Queue=$queue, microtime=$fQueueMicrotime, time=$fQueueTime | ES: Verificando agentes libres en cola");
++        if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [QUEUE_CHECK] Queue=$queue, microtime=$fQueueMicrotime, time=$fQueueTime | ES: Verificando agentes libres en cola");
+ 
+         $iNumLlamadasColocar = array(
+             'AGENTES_LIBRES'        =>  0,
+@@ -434,14 +434,14 @@ class QueueShadow
+             if (!$onLiveCall && in_array($miembro['Status'], $freeStatuses)) {
+                 $iNumLlamadasColocar['AGENTES_LIBRES']++;
+                 $iNumLlamadasColocar['AGENTES_LIBRES_LISTA'][] = $miembro_key;
+-                $this->_log->output("TIMING: ".__METHOD__.": [AGENT_FREE] Agent=$miembro_key, Status=".$miembro['Status']."(".$this->_getStatusName($miembro['Status'])."), Queue=$queue, predictive=".($predictive?'YES':'NO')." | ES: Agente marcado como libre (predictivo=".($predictive?'SI':'NO').")");
++                if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [AGENT_FREE] Agent=$miembro_key, Status=".$miembro['Status']."(".$this->_getStatusName($miembro['Status'])."), Queue=$queue, predictive=".($predictive?'YES':'NO')." | ES: Agente marcado como libre (predictivo=".($predictive?'SI':'NO').")");
+             }
+ 
+             // Miembro ocupado, se verifica si se desocupará
+             // Busy member, verify if it will become free
+             if ($onLiveCall) {
+                 if ($miembro['Status'] == AST_DEVICE_RINGING) {
+-                    $this->_log->output("TIMING: ".__METHOD__.": [AGENT_ON_CALL] Agent=$miembro_key, Status=".$miembro['Status']."(".$this->_getStatusName($miembro['Status'])."), Queue=$queue, call_age=".sprintf('%.1f', microtime(TRUE) - $miembro['LinkStart'])."s | ES: Agente en llamada aunque su dispositivo figura en RINGING");
++                    if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [AGENT_ON_CALL] Agent=$miembro_key, Status=".$miembro['Status']."(".$this->_getStatusName($miembro['Status'])."), Queue=$queue, call_age=".sprintf('%.1f', microtime(TRUE) - $miembro['LinkStart'])."s | ES: Agente en llamada aunque su dispositivo figura en RINGING");
+                 }
+                 $iNumLlamadasColocar['AGENTES_POR_DESOCUPAR'][] = microtime(TRUE) - $miembro['LinkStart'];
+             }
+@@ -450,7 +450,7 @@ class QueueShadow
+         // === TIMESTAMP TRACKER: Queue Info Summary ===
+         $fAfterMicrotime = microtime(TRUE);
+         $fElapsed = ($fAfterMicrotime - $fQueueMicrotime) * 1000;
+-        $this->_log->output("TIMING: ".__METHOD__.": [QUEUE_SUMMARY] Queue=$queue, free_count=".$iNumLlamadasColocar['AGENTES_LIBRES'].", free_list=[".implode(',',$iNumLlamadasColocar['AGENTES_LIBRES_LISTA'])."], elapsed_ms=".round($fElapsed,3)." | ES: Resumen de cola");
++        if ($this->DEBUG) $this->_log->output("TIMING: ".__METHOD__.": [QUEUE_SUMMARY] Queue=$queue, free_count=".$iNumLlamadasColocar['AGENTES_LIBRES'].", free_list=[".implode(',',$iNumLlamadasColocar['AGENTES_LIBRES_LISTA'])."], elapsed_ms=".round($fElapsed,3)." | ES: Resumen de cola");
+ 
+         if ($this->DEBUG) {
+             $this->_log->output('DEBUG: a punto de devolver | EN: about to return: '.print_r($iNumLlamadasColocar, true));
+-- 
+2.43.7
+

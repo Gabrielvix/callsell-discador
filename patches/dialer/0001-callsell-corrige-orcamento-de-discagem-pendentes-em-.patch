@@ -1,0 +1,174 @@
+From 90c9f860cf39d2326789a0b82e83d5b4999f3935 Mon Sep 17 00:00:00 2001
+From: callsell <dev@callsell.local>
+Date: Thu, 26 Nov 2026 17:52:09 -0300
+Subject: [PATCH 1/4] callsell: corrige orcamento de discagem (pendentes em
+ unidade de chamadas) e ativa forzar_sobrecolocar
+
+---
+ CampaignProcess.class.php | 115 ++++++++++++++++++++------------------
+ 1 file changed, 61 insertions(+), 54 deletions(-)
+
+diff --git a/CampaignProcess.class.php b/CampaignProcess.class.php
+index faa9c1a..abab848 100644
+--- a/CampaignProcess.class.php
++++ b/CampaignProcess.class.php
+@@ -26,6 +26,9 @@
+ // Minimum number of samples to trust dialer predictions
+ define('MIN_MUESTRAS', 10);
+ define('INTERVALO_REVISION_CAMPANIAS', 3);
++// Segundos durante los que se reutiliza el factor de sobre-colocación por campaña
++// Seconds during which the per-campaign overcommit factor is reused
++define('CACHE_FACTOR_SOBRECOLOCACION', 15);
+ 
+ class CampaignProcess extends TuberiaProcess
+ {
+@@ -48,6 +51,7 @@ class CampaignProcess extends TuberiaProcess
+     private $_iTimestampUltimaRevisionCampanias = 0;    // Última revisión de campañas
+                                                         // Last campaign review
+     private $_iTimestampUltimaRevisionConfig = 0;       // Última revisión de configuración
++    private $_cacheFactorSobrecolocacion = array();     // [id_campaign => array(timestamp, factor)]
+                                                         // Last configuration review
+ 
+     // Lista de campañas y colas que ya fueron avisadas a AMIEventProcess
+@@ -1337,7 +1341,15 @@ PETICION_CAMPANIAS_ENTRANTES;
+          * EN: a scheduled call dials its own agent directly and takes no queue
+          * agent, so it is no longer subtracted from the agent budget; the
+          * channel budget still subtracts it. */
+-        $iAgentBudget = $iNumLlamadasColocar - $iPendingOriginate;
++        /* Las llamadas pendientes son llamadas, no agentes: el objetivo de
++         * llamadas en vuelo es agentes / ASR, y de él se restan las
++         * pendientes. Con factor 1 (sin sobre-colocación) es la fórmula previa.
++         * EN: pending calls are calls, not agents: the in-flight target is
++         * agents / ASR, and the pending calls are subtracted from it. With a
++         * factor of 1 (no overcommit) this is the previous formula. */
++        $fFactorSobrecolocacion = ($iNumLlamadasColocar > 0)
++            ? $this->_factorSobrecolocacion($campaignId) : 1.0;
++        $iAgentBudget = (int)ceil($iNumLlamadasColocar * $fFactorSobrecolocacion) - $iPendingOriginate;
+         if ($iAgentBudget < 0) $iAgentBudget = 0;
+ 
+         // Budget 2 (Channel): How many more channels can this campaign use
+@@ -1361,6 +1373,7 @@ PETICION_CAMPANIAS_ENTRANTES;
+             "TWO-BUDGET: allocated=$numAllocatedAgents [".implode(',', $allocatedAgents)."], ".
+             "predictive_boost=$iPredictiveBoost, ".
+             "pending_originate=$iPendingOriginate, scheduled_this_cycle=$iScheduledThisCycle, ".
++            "overcommit_factor=".sprintf('%.2f', $fFactorSobrecolocacion).", ".
+             "reserved_idle=".count($this->_reservadosCiclo).", ".
+             "agent_budget=$iAgentBudget, channel_budget=$iChannelBudget, ".
+             "effective_max=$effectiveMaxCanales, ".
+@@ -1386,59 +1399,6 @@ PETICION_CAMPANIAS_ENTRANTES;
+             return FALSE;
+         }
+ 
+-        // Dialer overcommit logic (to compensate for failed calls)
+-        // Lógica de sobre-colocación del marcador (para compensar llamadas fallidas)
+-        if ($iNumLlamadasColocar > 0 && $this->_configDB->dialer_overcommit) {
+-            $iVentanaHistoria = 60 * 30; // 30 minutes window
+-            $sPeticionASR =
+-                'SELECT COUNT(*) AS total, SUM(IF(status = "Failure" OR status = "NoAnswer", 0, 1)) AS exito ' .
+-                'FROM calls ' .
+-                'WHERE id_campaign = ? AND status IS NOT NULL ' .
+-                    'AND status <> "Placing" ' .
+-                    'AND fecha_llamada IS NOT NULL ' .
+-                    'AND fecha_llamada >= ?';
+-            $recordset = $this->_db->prepare($sPeticionASR);
+-            $recordset->execute(array($campaignId, date('Y-m-d H:i:s', time() - $iVentanaHistoria)));
+-            $tupla = $recordset->fetch(PDO::FETCH_ASSOC);
+-            $recordset->closeCursor();
+-
+-            if ($tupla['total'] >= 10 && $tupla['exito'] > 0) {
+-                $ASR = $tupla['exito'] / $tupla['total'];
+-                $ASR_safe = $ASR;
+-                if ($ASR_safe < 0.20) $ASR_safe = 0.20;
+-                $iNumLlamadasColocar = (int)round($iNumLlamadasColocar / $ASR_safe);
+-
+-                // Re-cap by max_canales after overcommit to respect trunk capacity
+-                // Re-limitar por max_canales después de sobre-colocación para respetar capacidad del trunk
+-                if ($effectiveMaxCanales < PHP_INT_MAX
+-                    && $iNumLlamadasColocar > $effectiveMaxCanales) {
+-                    $iBeforeRecap = $iNumLlamadasColocar;
+-                    $iNumLlamadasColocar = $effectiveMaxCanales;
+-                    if ($this->DEBUG) {
+-                        $this->_log->output(
+-                            "DEBUG: (campaign $campaignId queue {$infoCampania['queue']}) "
+-                            ."overcommit capped from $iBeforeRecap to $effectiveMaxCanales "
+-                            ."(effective max_canales, active calls subtracted) | "
+-                            ."(campaña $campaignId cola {$infoCampania['queue']}) "
+-                            ."sobre-colocación limitada de $iBeforeRecap a $effectiveMaxCanales "
+-                            ."(max_canales efectivo, llamadas activas restadas)");
+-                    }
+-                }
+-
+-                if ($this->DEBUG) {
+-                    $this->_log->output(
+-                        "DEBUG: (campaign $campaignId queue {$infoCampania['queue']}) ".
+-                        "in the last $iVentanaHistoria sec. " .
+-                        "{$tupla['exito']} of {$tupla['total']} placed calls succeeded (ASR=".(sprintf('%.2f', $ASR * 100))."%). Placing " .
+-                        "$iNumLlamadasColocar to compensate. | ".
+-                        "(campaña $campaignId cola {$infoCampania['queue']}) ".
+-                        "en los últimos $iVentanaHistoria seg. tuvieron éxito " .
+-                        "{$tupla['exito']} de {$tupla['total']} llamadas colocadas (ASR=".(sprintf('%.2f', $ASR * 100))."%). Se colocan " .
+-                        "$iNumLlamadasColocar para compensar.");
+-                }
+-            }
+-        }
+-
+         // Read calls to place / Leer llamadas a colocar
+         $listaLlamadas = $listaLlamadasAgendadas;
+         $iNumTotalLlamadas = count($listaLlamadas);
+@@ -2335,6 +2295,53 @@ PETICION_LLAMADAS_AGENTE;
+         }
+     }
+ 
++    /**
++     * Factor de sobre-colocación (llamadas en vuelo por agente libre) a
++     * partir del ASR de los últimos 30 minutos, limitado por
++     * dialer.forzar_sobrecolocar (máximo de llamadas por agente; 0 o 1 conserva
++     * el tope histórico de 5). Devuelve 1.0 sin overcommit o sin historia.
++     * EN: overcommit factor (in-flight calls per free agent) from the ASR of
++     * the last 30 minutes, capped by dialer.forzar_sobrecolocar (max calls
++     * per agent; 0 or 1 keeps the historical cap of 5). Returns 1.0 without
++     * overcommit or without history.
++     */
++    private function _factorSobrecolocacion($campaignId)
++    {
++        if (!$this->_configDB->dialer_overcommit) return 1.0;
++
++        $iAhora = time();
++        if (isset($this->_cacheFactorSobrecolocacion[$campaignId]) &&
++            $iAhora - $this->_cacheFactorSobrecolocacion[$campaignId][0] < CACHE_FACTOR_SOBRECOLOCACION)
++            return $this->_cacheFactorSobrecolocacion[$campaignId][1];
++
++        $iVentanaHistoria = 60 * 30;
++        $recordset = $this->_db->prepare(
++            'SELECT COUNT(*) AS total, SUM(IF(status = "Failure" OR status = "NoAnswer", 0, 1)) AS exito '.
++            'FROM calls '.
++            'WHERE id_campaign = ? AND fecha_llamada >= ? AND status IS NOT NULL AND status <> "Placing"');
++        $recordset->execute(array($campaignId, date('Y-m-d H:i:s', $iAhora - $iVentanaHistoria)));
++        $tupla = $recordset->fetch(PDO::FETCH_ASSOC);
++        $recordset->closeCursor();
++
++        $fFactor = 1.0;
++        if ($tupla['total'] >= 10 && $tupla['exito'] > 0) {
++            $iMaxPorAgente = (int)$this->_configDB->dialer_forzar_sobrecolocar;
++            if ($iMaxPorAgente <= 1) $iMaxPorAgente = 5;
++            $fASR = $tupla['exito'] / $tupla['total'];
++            $fFactor = min((float)$iMaxPorAgente, 1.0 / $fASR);
++            if ($this->DEBUG) {
++                $this->_log->output("DEBUG: ".__METHOD__." (campaign $campaignId) ".
++                    "in the last $iVentanaHistoria sec. {$tupla['exito']} of {$tupla['total']} ".
++                    "calls succeeded (ASR=".sprintf('%.2f', $fASR * 100)."%), ".
++                    "max per agent=$iMaxPorAgente, factor=".sprintf('%.2f', $fFactor)." | ".
++                    "(campaña $campaignId) en los últimos $iVentanaHistoria seg. ".
++                    "{$tupla['exito']} de {$tupla['total']} llamadas con éxito, factor=".sprintf('%.2f', $fFactor));
++            }
++        }
++        $this->_cacheFactorSobrecolocacion[$campaignId] = array($iAhora, $fFactor);
++        return $fFactor;
++    }
++
+     private function _countActiveCalls($campaignId)
+     {
+         $sPeticion = 'SELECT COUNT(*) FROM calls WHERE id_campaign = ? AND (status IN ("Placing", "Ringing", "OnQueue", "OnHold") OR (status = "Success" AND end_time IS NULL))';
+-- 
+2.43.7
+
