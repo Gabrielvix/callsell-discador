@@ -1,0 +1,217 @@
+From 5a84dcb2b6009ebc0378fc72f6342aac5e2d887b Mon Sep 17 00:00:00 2001
+From: callsell <dev@callsell.local>
+Date: Thu, 26 Nov 2026 18:11:05 -0300
+Subject: [PATCH 6/6] callsell: modo preditivo com duracoes empiricas e nivel
+ de servico (dialer.qos)
+
+---
+ CampaignProcess.class.php | 62 +++++++++++++++++++++++---------
+ Predictor.class.php       | 75 +++++++++++++++++++++++++++------------
+ 2 files changed, 97 insertions(+), 40 deletions(-)
+
+diff --git a/CampaignProcess.class.php b/CampaignProcess.class.php
+index 6ef1903..1a0117d 100644
+--- a/CampaignProcess.class.php
++++ b/CampaignProcess.class.php
+@@ -22,15 +22,16 @@
+   +----------------------------------------------------------------------+
+   $Id: DialerProcess.class.php,v 1.48 2009/03/26 13:46:58 alex Exp $ */
+ 
+-// Número mínimo de muestras para poder confiar en predicciones de marcador
+-// Minimum number of samples to trust dialer predictions
+-define('MIN_MUESTRAS', 10);
+ define('INTERVALO_REVISION_CAMPANIAS', 3);
+ // Segundos durante los que se reutiliza el factor de sobre-colocación por campaña
+ // Seconds during which the per-campaign overcommit factor is reused
+ define('CACHE_FACTOR_SOBRECOLOCACION', 15);
+ // Segundos entre limpiezas de llamadas huérfanas / Seconds between orphaned-call cleanups
+ define('INTERVALO_LIMPIEZA_HUERFANAS', 30);
++// Historial de duraciones para la predicción / Duration history for the prediction
++define('NUM_DURACIONES_HISTORIAL', 500);
++define('MIN_MUESTRAS_DURACION', 30);
++define('CACHE_DURACIONES', 300);
+ 
+ class CampaignProcess extends TuberiaProcess
+ {
+@@ -55,6 +56,7 @@ class CampaignProcess extends TuberiaProcess
+     private $_iTimestampUltimaRevisionConfig = 0;       // Última revisión de configuración
+     private $_cacheFactorSobrecolocacion = array();     // [id_campaign => array(timestamp, factor)]
+     private $_iTimestampUltimaLimpieza = 0;             // Última limpieza de llamadas huérfanas
++    private $_cacheDuraciones = array();                // [id_campaign => array(timestamp, duraciones)]
+                                                         // Last configuration review
+ 
+     // Lista de campañas y colas que ya fueron avisadas a AMIEventProcess
+@@ -1193,22 +1195,16 @@ PETICION_CAMPANIAS_ENTRANTES;
+             // P_c por campaña elegible, desde una sola instantánea de la cola.
+             $prediccion = array();
+             foreach ($elegibles as $tupla) {
+-                if ($tupla['num_completadas'] >= MIN_MUESTRAS) {
+-                    // predecirNumeroLlamadas() mutates its argument, so each
+-                    // campaign predicts from its own copy of the snapshot.
+-                    // predecirNumeroLlamadas() modifica su argumento, así que
+-                    // cada campaña predice desde su propia copia.
+-                    $copiaInfoCola = $queueInfo;
+-                    $resumenPrediccion = $oPredictor->predecirNumeroLlamadas($copiaInfoCola,
+-                        $this->_configDB->dialer_qos,
+-                        $tupla['promedio'],
+-                        $this->_leerTiempoContestar($tupla['id']));
++                $duraciones = $this->_leerDuracionesConversacion($tupla['id']);
++                if (count($duraciones) >= MIN_MUESTRAS_DURACION) {
++                    $resumenPrediccion = $oPredictor->predecirAgentesPorDesocupar($queueInfo,
++                        $duraciones,
++                        $this->_leerTiempoContestar($tupla['id']),
++                        $this->_configDB->dialer_qos);
+                     $prediccion[$tupla['id']] = $resumenPrediccion['AGENTES_POR_DESOCUPAR'];
+                 } else {
+-                    // Below MIN_MUESTRAS there is no Erlang prediction; the
+-                    // old code also got 0 agents about to free here.
+-                    // Bajo MIN_MUESTRAS no hay predicción Erlang; el código
+-                    // anterior también obtenía 0 agentes por desocupar aquí.
++                    // Sin historia suficiente no hay predicción
++                    // Without enough history there is no prediction
+                     $prediccion[$tupla['id']] = 0;
+                 }
+             }
+@@ -2270,6 +2266,38 @@ PETICION_LLAMADAS_AGENTE;
+         }
+     }
+ 
++    /**
++     * Duraciones de conversación más recientes de la campaña (o de todas las
++     * campañas si la campaña aún tiene poca historia), para la predicción.
++     * EN: most recent talk durations of the campaign (or of every campaign if
++     * the campaign still has little history), for the prediction.
++     */
++    private function _leerDuracionesConversacion($campaignId)
++    {
++        $iAhora = time();
++        if (isset($this->_cacheDuraciones[$campaignId]) &&
++            $iAhora - $this->_cacheDuraciones[$campaignId][0] < CACHE_DURACIONES)
++            return $this->_cacheDuraciones[$campaignId][1];
++
++        $sDesde = date('Y-m-d H:i:s', $iAhora - 7 * 86400);
++        $sPeticion = 'SELECT duration FROM calls '.
++            'WHERE start_time >= ? AND duration IS NOT NULL '.
++            'AND status IN ("Success", "Hangup", "ShortCall") %s'.
++            'ORDER BY start_time DESC LIMIT '.NUM_DURACIONES_HISTORIAL;
++        $recordset = $this->_db->prepare(sprintf($sPeticion, 'AND id_campaign = ? '));
++        $recordset->execute(array($sDesde, $campaignId));
++        $duraciones = $recordset->fetchAll(PDO::FETCH_COLUMN, 0);
++        if (count($duraciones) < MIN_MUESTRAS_DURACION) {
++            $recordset = $this->_db->prepare(sprintf($sPeticion, ''));
++            $recordset->execute(array($sDesde));
++            $duraciones = $recordset->fetchAll(PDO::FETCH_COLUMN, 0);
++        }
++        $duraciones = array_map('intval', $duraciones);
++
++        $this->_cacheDuraciones[$campaignId] = array($iAhora, $duraciones);
++        return $duraciones;
++    }
++
+     /**
+      * Leer hasta $iLimite llamadas a colocar: primero las que tienen ventana
+      * de marcado vigente, luego las que no tienen ventana. Es el mismo orden
+diff --git a/Predictor.class.php b/Predictor.class.php
+index be70063..9514803 100644
+--- a/Predictor.class.php
++++ b/Predictor.class.php
+@@ -33,6 +33,10 @@ define('AST_DEVICE_RINGING',    6);
+ define('AST_DEVICE_RINGINUSE',  7);
+ define('AST_DEVICE_ONHOLD',     8);
+ 
++// Mínimo de llamadas observadas más largas que t para estimar P(terminar | t)
++// Minimum observed calls longer than t to estimate P(finish | t)
++define('MIN_MUESTRAS_CONDICIONAL', 10);
++
+ class Predictor
+ {
+     private $_astConn;  // Conexión al Asterisk
+@@ -287,36 +291,61 @@ BridgedUniqueID: 1441991139.3
+         return $iNumLlamadasColocar;
+     }
+ 
+-    function predecirNumeroLlamadas($infoCola, $prob_atencion = NULL, $avg_duracion = NULL, $avg_contestar = NULL)
++    /**
++     * Predecir cuántos agentes ocupados quedarán libres dentro de
++     * $iHorizonte segundos, con el nivel de confianza $fConfianza.
++     * Para cada agente en llamada desde hace t segundos, la probabilidad de
++     * terminar es P(T <= t + h | T > t) sobre las duraciones observadas de la
++     * campaña. El resultado es el mayor k tal que P(al menos k agentes se
++     * desocupan) >= $fConfianza.
++     * EN: predict how many busy agents will be free within $iHorizonte
++     * seconds, with confidence $fConfianza. For each agent on a call for t
++     * seconds, the probability of finishing is P(T <= t + h | T > t) over the
++     * campaign's observed durations. The result is the largest k such that
++     * P(at least k agents free up) >= $fConfianza.
++     *
++     * @param array $infoCola       Result of infoPrediccionCola()
++     * @param array $duraciones     Observed talk durations, in seconds
++     * @param float $iHorizonte     Seconds until a new call is answered
++     * @param float $fConfianza     Required probability (dialer.qos)
++     * @return array $infoCola with AGENTES_POR_DESOCUPAR as an integer
++     */
++    function predecirAgentesPorDesocupar($infoCola, $duraciones, $iHorizonte, $fConfianza)
+     {
+-        $n = 0;
+-        // Miembro ocupado, se verifica si se desocupará
+-        // Busy member, verify if it will become free
+-        if (!is_null($prob_atencion)) foreach ($infoCola['AGENTES_POR_DESOCUPAR'] as $t) {
+-            $iTiempoTotal = $avg_contestar + $t;
+-
+-            // Probabilidad de que 1 llamada haya terminado al cabo de $iTiempoTotal s.
+-            // Probability that 1 call has finished after $iTiempoTotal seconds
+-            $iProbabilidad = $this->_probabilidadErlangAcumulada(
+-                $iTiempoTotal,
+-                1,
+-                1 / $avg_duracion);
+-            if ($iProbabilidad >= $prob_atencion) $n++;
++        $probabilidades = array();
++        foreach ($infoCola['AGENTES_POR_DESOCUPAR'] as $t) {
++            $iVivas = 0; $iTerminan = 0;
++            foreach ($duraciones as $x) {
++                if ($x > $t) {
++                    $iVivas++;
++                    if ($x <= $t + $iHorizonte) $iTerminan++;
++                }
++            }
++            if ($iVivas >= MIN_MUESTRAS_CONDICIONAL) $probabilidades[] = $iTerminan / $iVivas;
+         }
+-        $infoCola['AGENTES_POR_DESOCUPAR'] = $n;
++        $infoCola['AGENTES_POR_DESOCUPAR'] = $this->_mayorKConConfianza($probabilidades, $fConfianza);
+         return $infoCola;
+     }
+ 
+-    private function _probabilidadErlangAcumulada($x, $k, $lambda)
++    // Distribución de la suma de Bernoullis independientes (Poisson-binomial)
++    // Distribution of the sum of independent Bernoullis (Poisson-binomial)
++    private function _mayorKConConfianza($probabilidades, $fConfianza)
+     {
+-        $iSum = 0;
+-        $iTerm = 1;
+-        for ($n = 0; $n < $k; $n++) {
+-            if ($n > 0) $iTerm *= $lambda * $x / $n;
+-            $iSum += $iTerm;
++        $dist = array(1.0);
++        foreach ($probabilidades as $p) {
++            $nueva = array_fill(0, count($dist) + 1, 0.0);
++            foreach ($dist as $k => $q) {
++                $nueva[$k] += $q * (1 - $p);
++                $nueva[$k + 1] += $q * $p;
++            }
++            $dist = $nueva;
+         }
+-
+-        return 1 - exp(-$lambda * $x) * $iSum;
++        $fAlMenos = 0.0;
++        for ($k = count($dist) - 1; $k >= 1; $k--) {
++            $fAlMenos += $dist[$k];
++            if ($fAlMenos >= $fConfianza) return $k;
++        }
++        return 0;
+     }
+ }
+ ?>
+\ No newline at end of file
+-- 
+2.43.7
+

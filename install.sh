@@ -12,7 +12,7 @@
 #   -h, --help            Ajuda
 set -euo pipefail
 
-CALLSELL_VERSION="1.0.0"
+CALLSELL_VERSION="1.1.0"
 CALLSELL_GITHUB="${CALLSELL_GITHUB:-ORG/callsell-discador}"
 CALLSELL_REF="${CALLSELL_REF:-main}"
 UPSTREAM_URL="https://github.com/ISSABELPBX/callcenter-issabel5.git"
@@ -162,6 +162,17 @@ apply_mariadb_cnf() {
     log "tuning do MariaDB instalado em $CNF_DEST"
 }
 
+# Retenção da CEL: script e cron sempre atualizados; a configuração local nunca é sobrescrita.
+apply_cel_retencao() {
+    if [ "$MODE" = "check" ]; then log "[check] instalaria a retenção da CEL (cron diário 03:30)"; return; fi
+    install -m 0755 "$PKG_DIR/bin/callsell-cel-retencao" /usr/local/sbin/callsell-cel-retencao
+    install -m 0644 "$PKG_DIR/conf/cron/callsell-cel-retencao" /etc/cron.d/callsell-cel-retencao
+    if [ ! -f /etc/callsell/cel-retencao.conf ]; then
+        install -D -m 0644 "$PKG_DIR/conf/callsell/cel-retencao.conf" /etc/callsell/cel-retencao.conf
+    fi
+    log "retenção da CEL: $(sed -n 's/^DIAS=//p' /etc/callsell/cel-retencao.conf) dias (/etc/callsell/cel-retencao.conf)"
+}
+
 restart_services() {
     [ "$MODE" = "check" ] && return
     if ! $RESTART; then
@@ -206,6 +217,7 @@ main() {
     apply_patches
     apply_sql
     apply_mariadb_cnf
+    apply_cel_retencao
     restart_services
     log "concluído"
 }

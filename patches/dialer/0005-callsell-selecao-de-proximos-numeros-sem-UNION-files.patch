@@ -1,0 +1,154 @@
+From 69fd7cfe04a6b77a5b4d9f235898498f663fc3e8 Mon Sep 17 00:00:00 2001
+From: callsell <dev@callsell.local>
+Date: Thu, 26 Nov 2026 18:08:55 -0300
+Subject: [PATCH 5/6] callsell: selecao de proximos numeros sem UNION/filesort
+ e checagem de campanha esgotada por existencia
+
+---
+ CampaignProcess.class.php | 98 +++++++++++++++++++++------------------
+ 1 file changed, 52 insertions(+), 46 deletions(-)
+
+diff --git a/CampaignProcess.class.php b/CampaignProcess.class.php
+index 6a5ea6e..6ef1903 100644
+--- a/CampaignProcess.class.php
++++ b/CampaignProcess.class.php
+@@ -1415,46 +1415,10 @@ PETICION_CAMPANIAS_ENTRANTES;
+         $iNumTotalLlamadas = count($listaLlamadas);
+         if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId: FINAL iNumLlamadasColocar=$iNumLlamadasColocar, scheduled_calls=".count($listaLlamadasAgendadas)." | campaña $campaignId: FINAL llamadasAColocar=$iNumLlamadasColocar, llamadas_programadas=".count($listaLlamadasAgendadas));
+         if ($iNumLlamadasColocar > 0) {
+-            $sFechaSys = date('Y-m-d');
+-            $sHoraSys = date('H:i:s');
+-            $sPeticionLlamadas = <<<PETICION_LLAMADAS
+-(SELECT 1 AS dummy_priority, id_campaign, id, phone, date_init AS dummy_date_init,
+-    time_init AS dummy_time_init, date_end AS dummy_date_end,
+-    time_end AS dummy_time_end, retries
+-FROM calls
+-WHERE id_campaign = ?
+-    AND (status IS NULL
+-        OR status NOT IN ("Success", "Placing", "Ringing", "OnQueue", "OnHold"))
+-    AND retries < ?
+-    AND dnc = 0
+-    AND (? BETWEEN date_init AND date_end AND ? BETWEEN time_init AND time_end)
+-    AND agent IS NULL)
+-UNION
+-(SELECT 2 AS dummy_priority, id_campaign, id, phone, date_init AS dummy_date_init,
+-    time_init AS dummy_time_init, date_end AS dummy_date_end,
+-    time_end AS dummy_time_end, retries
+-FROM calls
+-WHERE id_campaign = ?
+-    AND (status IS NULL
+-        OR status NOT IN ("Success", "Placing", "Ringing", "OnQueue", "OnHold"))
+-    AND retries < ?
+-    AND dnc = 0
+-    AND date_init IS NULL AND date_end IS NULL AND time_init IS NULL AND time_end IS NULL
+-    AND agent IS NULL)
+-ORDER BY dummy_priority, retries, dummy_date_end, dummy_time_end, dummy_date_init, dummy_time_init, id
+-LIMIT 0,?
+-PETICION_LLAMADAS;
+-            $recordset = $this->_db->prepare($sPeticionLlamadas);
+-            $recordset->execute(array(
+-                $campaignId,
+-                $infoCampania['retries'],
+-                $sFechaSys, $sHoraSys,
+-                $campaignId,
+-                $infoCampania['retries'],
+-                $iNumLlamadasColocar));
+-            $recordset->setFetchMode(PDO::FETCH_ASSOC);
++            $listaPorColocar = $this->_leerLlamadasPorColocar($campaignId,
++                $infoCampania['retries'], $iNumLlamadasColocar);
+             $pid = posix_getpid();
+-            foreach ($recordset as $tupla) {
++            foreach ($listaPorColocar as $tupla) {
+                 $iNumTotalLlamadas++;
+                 $sKey = sprintf('%d-%d-%d', $pid, $campaignId, $tupla['id']);
+                 $sCanalTrunk = str_replace('$OUTNUM$', $tupla['phone'], $datosTrunk['TRUNK']);
+@@ -2306,6 +2270,47 @@ PETICION_LLAMADAS_AGENTE;
+         }
+     }
+ 
++    /**
++     * Leer hasta $iLimite llamadas a colocar: primero las que tienen ventana
++     * de marcado vigente, luego las que no tienen ventana. Es el mismo orden
++     * del antiguo UNION (ninguna fila cumple ambas ramas), pero cada consulta
++     * recorre idx_cs_campaign_next en orden y se detiene en el LIMIT en vez
++     * de materializar y ordenar toda la campaña.
++     * EN: read up to $iLimite calls to place: first those with a current
++     * dialing window, then those without one. Same order as the former UNION
++     * (no row matches both branches), but each query walks
++     * idx_cs_campaign_next in order and stops at the LIMIT instead of
++     * materializing and sorting the whole campaign.
++     */
++    private function _leerLlamadasPorColocar($campaignId, $iReintentos, $iLimite)
++    {
++        $sCampos = 'id_campaign, id, phone, date_init AS dummy_date_init, '.
++            'time_init AS dummy_time_init, date_end AS dummy_date_end, '.
++            'time_end AS dummy_time_end, retries';
++        $sPendiente = 'id_campaign = ? '.
++            'AND (status IS NULL OR status NOT IN ("Success", "Placing", "Ringing", "OnQueue", "OnHold")) '.
++            'AND retries < ? AND dnc = 0 AND agent IS NULL';
++
++        $recordset = $this->_db->prepare(
++            "SELECT 1 AS dummy_priority, $sCampos FROM calls ".
++            "WHERE $sPendiente AND ? BETWEEN date_init AND date_end AND ? BETWEEN time_init AND time_end ".
++            'ORDER BY retries, date_end, time_end, date_init, time_init, id LIMIT 0,?');
++        $recordset->execute(array($campaignId, $iReintentos, date('Y-m-d'), date('H:i:s'), $iLimite));
++        $lista = $recordset->fetchAll(PDO::FETCH_ASSOC);
++
++        $iFaltan = $iLimite - count($lista);
++        if ($iFaltan > 0) {
++            $recordset = $this->_db->prepare(
++                "SELECT 2 AS dummy_priority, $sCampos FROM calls ".
++                "WHERE $sPendiente AND date_init IS NULL AND date_end IS NULL ".
++                    'AND time_init IS NULL AND time_end IS NULL '.
++                'ORDER BY retries, id LIMIT 0,?');
++            $recordset->execute(array($campaignId, $iReintentos, $iFaltan));
++            $lista = array_merge($lista, $recordset->fetchAll(PDO::FETCH_ASSOC));
++        }
++        return $lista;
++    }
++
+     /**
+      * Factor de sobre-colocación (llamadas en vuelo por agente libre) a
+      * partir del ASR de los últimos 30 minutos, limitado por
+@@ -2402,7 +2407,7 @@ PETICION_LLAMADAS_AGENTE;
+         $sFechaSys = date('Y-m-d');
+         $sHoraSys = date('H:i:s');
+         $sPeticion =
+-            'SELECT COUNT(*) FROM calls '.
++            'SELECT 1 FROM calls '.
+             'WHERE id_campaign = ? '.
+                 'AND (status IS NULL OR status NOT IN ("Success", "Placing", "Ringing", "OnQueue", "OnHold")) '.
+                 'AND retries < ? '.
+@@ -2410,22 +2415,23 @@ PETICION_LLAMADAS_AGENTE;
+                 'AND ((date_init IS NULL AND date_end IS NULL AND time_init IS NULL AND time_end IS NULL '.
+                     'AND agent IS NULL) '.
+                 'OR (date_init IS NOT NULL AND date_end IS NOT NULL AND time_init IS NOT NULL AND time_end IS NOT NULL '.
+-                    'AND (date_end > ? OR (date_end = ? AND time_end >= ?))))';
++                    'AND (date_end > ? OR (date_end = ? AND time_end >= ?)))) '.
++            'LIMIT 1';
+         $recordset = $this->_db->prepare($sPeticion);
+         $recordset->execute(array($campaignId, $infoCampania['retries'],
+             $sFechaSys, $sFechaSys, $sHoraSys));
+-        $iNumRemaining = $recordset->fetch(PDO::FETCH_COLUMN, 0);
++        $bQuedanFilas = ($recordset->fetch(PDO::FETCH_COLUMN, 0) !== FALSE);
+         $recordset->closeCursor();
+ 
+-        if (is_null($iNumRemaining) || $iNumRemaining <= 0) {
++        if (!$bQuedanFilas) {
+             $this->_log->output('INFO: campaign data exhausted, marking as finished: '.$campaignId.
+                 ' | datos de campaña agotados, marcando como finalizada: '.$campaignId);
+             $sth = $this->_db->prepare('UPDATE campaign SET estatus = "T" WHERE id = ? AND estatus = "A"');
+             $sth->execute(array($campaignId));
+         } elseif ($this->DEBUG) {
+-            if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId still has ".
+-                "$iNumRemaining dialable row(s), stays Active | campaña $campaignId ".
+-                "aún tiene $iNumRemaining fila(s) marcable(s), sigue Activa");
++            $this->_log->output("DEBUG: ".__METHOD__." campaign $campaignId still has ".
++                "dialable rows, stays Active | campaña $campaignId ".
++                "aún tiene filas marcables, sigue Activa");
+         }
+     }
+ 
+-- 
+2.43.7
+

@@ -1,0 +1,39 @@
+#!/bin/bash
+# CallSell - retenção da tabela asteriskcdrdb.cel (eventos CEL gravados a cada tentativa).
+# Apaga, em lotes pela chave primária, eventos mais antigos que DIAS (padrão 30).
+# Configuração: /etc/callsell/cel-retencao.conf (DIAS=, LOTE=). DIAS=0 desativa.
+set -euo pipefail
+
+DIAS=30
+LOTE=5000
+CONF=/etc/callsell/cel-retencao.conf
+# shellcheck disable=SC1090
+[ -f "$CONF" ] && . "$CONF"
+[[ "$DIAS" =~ ^[0-9]+$ && "$LOTE" =~ ^[0-9]+$ && "$LOTE" -gt 0 ]] || { echo "configuração inválida em $CONF" >&2; exit 1; }
+[ "$DIAS" -eq 0 ] && exit 0
+
+pwd_root="$(sed -n 's/^mysqlrootpwd=//p' /etc/issabel.conf)"
+[ -n "$pwd_root" ] || { echo "mysqlrootpwd não encontrado em /etc/issabel.conf" >&2; exit 1; }
+MYCNF="$(mktemp)"; chmod 600 "$MYCNF"
+trap 'rm -f "$MYCNF"' EXIT
+printf '[client]\nuser=root\npassword=%s\n' "$pwd_root" > "$MYCNF"
+sql() { mysql --defaults-extra-file="$MYCNF" -N -B asteriskcdrdb -e "$1"; }
+
+corte="$(date -d "-$DIAS days" '+%Y-%m-%d %H:%M:%S')"
+total=0
+while :; do
+    # Limite do próximo lote: o id do LOTE-ésimo evento mais antigo (busca só pela PK).
+    limite="$(sql "SELECT id, eventtime < '$corte' FROM cel ORDER BY id LIMIT $((LOTE - 1)),1")"
+    if [ -n "$limite" ] && [ "${limite##*$'\t'}" = "1" ]; then
+        n="$(sql "DELETE FROM cel WHERE id <= ${limite%%$'\t'*}; SELECT ROW_COUNT()")"
+    else
+        # Último lote: menos de LOTE linhas antigas, todas antes do limite (ou da tabela toda).
+        teto="${limite%%$'\t'*}"
+        n="$(sql "DELETE FROM cel WHERE ${teto:+id < $teto AND }eventtime < '$corte'; SELECT ROW_COUNT()")"
+        total=$((total + n))
+        break
+    fi
+    total=$((total + n))
+    sleep 1
+done
+logger -t callsell-cel-retencao "removidos $total eventos CEL anteriores a $corte"

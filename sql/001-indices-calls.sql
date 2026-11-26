@@ -12,6 +12,8 @@ ALTER TABLE calls
     ADD INDEX IF NOT EXISTS idx_cs_campaign_fecha (id_campaign, fecha_llamada),
     -- Chamadas agendadas para agente: WHERE agent IS NOT NULL / agent = ?
     ADD INDEX IF NOT EXISTS idx_cs_agent (agent, id_campaign),
+    -- Seleção dos próximos números a discar por campanha (sem filesort na tabela inteira)
+    ADD INDEX IF NOT EXISTS idx_cs_campaign_next (id_campaign, date_init, retries, id),
     ALGORITHM=INPLACE, LOCK=NONE;
 
 ANALYZE TABLE calls;

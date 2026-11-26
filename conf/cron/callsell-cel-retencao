@@ -1,0 +1,2 @@
+# CallSell - retenção diária da tabela CEL (ver /etc/callsell/cel-retencao.conf)
+30 3 * * * root nice -n 19 ionice -c3 /usr/local/sbin/callsell-cel-retencao
