@@ -37,7 +37,7 @@ Rollback: `bash install.sh --rollback /var/backups/callsell-discador/<data>`.
 | `0005` próximos números | Seleção dos números a discar sem `UNION`/filesort da tabela inteira (237 ms → ~1 ms por ciclo); checagem de campanha esgotada por existência (`LIMIT 1`) em vez de `COUNT(*)`. |
 | `0006` modo preditivo | Previsão de agentes que vão liberar a partir das durações reais da campanha (últimas 500 em 7 dias): para cada agente em conversa há `t` s, P(terminar no tempo médio de atendimento \| já durou `t`). O ganho é o maior `k` com P(≥ `k` agentes livres) ≥ `dialer.qos`. Substitui o modelo exponencial, que contava vendas longas como "liberando". |
 | `sql/001` índices | Índices em `calls` para limpezas, monitoramento, ASR, agendadas e seleção de próximos números. |
-| `sql/002` config | Padrões `dialer.overcommit=1`, `dialer.forzar_sobrecolocar=8` e `dialer.predictivo=1` (não sobrescreve valores existentes). |
+| `sql/002` config | Padrões `dialer.overcommit=1`, `dialer.forzar_sobrecolocar=12` e `dialer.predictivo=1` (não sobrescreve valores existentes). |
 | `conf/mariadb` | Buffer pool de 1G, 300 conexões, slow log em `/var/log/mariadb/slow.log`. Requer reinício do MariaDB. |
 | retenção da CEL | `/usr/local/sbin/callsell-cel-retencao`, diário às 03:30: apaga em lotes (pela chave primária) eventos de `asteriskcdrdb.cel` mais antigos que `DIAS` de `/etc/callsell/cel-retencao.conf` (padrão 30; `0` desativa). A CDR não é tocada. |
 
@@ -53,6 +53,10 @@ Com **"Enable predictive dialer"** ligado, os agentes que devem liberar em breve
 somam-se aos livres (e também são multiplicados pelo fator). "Service
 percentage" (`dialer.qos`) é a confiança exigida: 0,9 é conservador, valores
 menores discam mais e arriscam mais abandono na fila.
+
+## Continuação / operação
+
+Handoff e checklist do próximo dia útil: [`docs/AMANHA.md`](docs/AMANHA.md).
 
 ## Regenerar os patches
 
