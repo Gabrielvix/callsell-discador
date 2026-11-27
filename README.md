@@ -36,8 +36,10 @@ Rollback: `bash install.sh --rollback /var/backups/callsell-discador/<data>`.
 | `0004` logs | Linhas `DEBUG`/`TIMING` só com `dialer.debug` ligado (~90 MB/dia a menos). |
 | `0005` próximos números | Seleção dos números a discar sem `UNION`/filesort da tabela inteira (237 ms → ~1 ms por ciclo); checagem de campanha esgotada por existência (`LIMIT 1`) em vez de `COUNT(*)`. |
 | `0006` modo preditivo | Previsão de agentes que vão liberar a partir das durações reais da campanha (últimas 500 em 7 dias): para cada agente em conversa há `t` s, P(terminar no tempo médio de atendimento \| já durou `t`). O ganho é o maior `k` com P(≥ `k` agentes livres) ≥ `dialer.qos`. Substitui o modelo exponencial, que contava vendas longas como "liberando". |
+| `0007` tetos de segurança | Impede avalanche na troca de campanha: `max_canales=0` passa a usar `dialer.max_canales_default` (80); teto global `dialer.max_canales_globales` (100); CPS por ciclo `dialer.max_originate_ciclo` (20); orçamento desconta chamadas **ativas** (não só `esperando_contestar`); fator de arranque `dialer.factor_arranque` (3) até `dialer.min_muestras_asr` (50). WARN `SAFETY-CAP` no log. |
 | `sql/001` índices | Índices em `calls` para limpezas, monitoramento, ASR, agendadas e seleção de próximos números. |
 | `sql/002` config | Padrões `dialer.overcommit=1`, `dialer.forzar_sobrecolocar=12` e `dialer.predictivo=1` (não sobrescreve valores existentes). |
+| `sql/003` tetos | Padrões dos tetos de segurança do 0007 (não sobrescreve valores existentes). |
 | `conf/mariadb` | Buffer pool de 1G, 300 conexões, slow log em `/var/log/mariadb/slow.log`. Requer reinício do MariaDB. |
 | retenção da CEL | `/usr/local/sbin/callsell-cel-retencao`, diário às 03:30: apaga em lotes (pela chave primária) eventos de `asteriskcdrdb.cel` mais antigos que `DIAS` de `/etc/callsell/cel-retencao.conf` (padrão 30; `0` desativa). A CDR não é tocada. |
 
@@ -47,12 +49,16 @@ Em **Call Center > Configuração**, "Force more calls per agent" define o máxi
 de chamadas simultâneas por agente livre. O fator efetivo é `min(N, 1/ASR)`,
 com o ASR dos últimos 30 min da campanha. Exige "overcommit" ligado. A mudança
 vale em até 15s, sem reiniciar. `max_canales` da campanha continua sendo o teto
-absoluto de canais.
+por campanha; se estiver **0**, vale `dialer.max_canales_default` (80). Acima
+disso há o teto global `dialer.max_canales_globales` (100) e o CPS
+`dialer.max_originate_ciclo` (20 originates/ciclo ≈ 3s).
 
 Com **"Enable predictive dialer"** ligado, os agentes que devem liberar em breve
 somam-se aos livres (e também são multiplicados pelo fator). "Service
 percentage" (`dialer.qos`) é a confiança exigida: 0,9 é conservador, valores
-menores discam mais e arriscam mais abandono na fila.
+menores discam mais e arriscam mais abandono na fila. Campanha nova / troca:
+até `dialer.min_muestras_asr` amostras o fator fica limitado a
+`dialer.factor_arranque` (padrão 3).
 
 ## Continuação / operação
 

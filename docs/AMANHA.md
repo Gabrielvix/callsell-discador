@@ -6,7 +6,7 @@ Documento de continuidade. Leia isto ao reabrir a sessão com a equipe logada.
 
 | Item | Valor |
 |---|---|
-| Pacote | CallSell Discador **1.1.0** |
+| Pacote | CallSell Discador **1.2.0** (tetos de segurança 0007) |
 | Repo | `https://github.com/Gabrielvix/callsell-discador` |
 | Código | `/opt/issabel/dialer` com patches **0001–0006** |
 | Backup da 1.1.0 | `/var/backups/callsell-discador/20261126-182936` |
@@ -82,21 +82,31 @@ tail -100 /var/log/mariadb/slow.log
 tail -200 /opt/issabel/dialer/dialerd.log
 ```
 
+## Incidente 27/11 ~10:42 (troca campanha 2 → 7)
+
+`max_canales=0` + orçamento só descontando `esperando_contestar` → ~1100 Locals,
+load ~40, agentes ociosos. Corrigido no **0007** — ver `docs/TETOS-SEGURANCA.md`
+(inclui guia de ajuste com **várias campanhas simultâneas**).
+Olhar `SAFETY-CAP` no `dialerd.log` se voltar a pressionar.
+
 ## O que ainda investigar (não feito de propósito)
 
 - Pico antigo de **128 conexões** MySQL (com servidor ocioso ficou em 5; reavaliar sob carga).
 - Polling de **campaign_monitoring** e **agent_console**.
 - Origem eventual de muitos `asterisk -rx` (no dia 26 não era volume relevante).
 - Rotação dupla do log `full` (Asterisk `rotatestrategy=rotate` + logrotate).
+- Gargalo do `trunkbalance.php` / dialplan sob CPS alto.
 
 ## Arquivos-chave do pacote
 
 | Caminho | Função |
 |---|---|
 | `install.sh` | Instala/atualiza/rollback (`--check`, `--reiniciar`) |
-| `patches/dialer/0001–0006` | Correções do discador |
+| `patches/dialer/0001–0007` | Correções do discador (0007 = tetos de segurança) |
 | `sql/001-indices-calls.sql` | Índices (incl. `idx_cs_campaign_next`) |
 | `sql/002-config-discador.sql` | Defaults overcommit / fator / preditivo |
+| `sql/003-config-tetos-seguranca.sql` | Defaults dos tetos (global/CPS/arranque) |
+| `docs/TETOS-SEGURANCA.md` | Tetos + ajuste multi-campanha |
 | `conf/mariadb/99-callsell.cnf` | Tuning MariaDB |
 | `bin/callsell-cel-retencao` | Purge CEL |
 | `docs/` | Este handoff e notas |
