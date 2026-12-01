@@ -1,0 +1,84 @@
+From: CallSell <dev@callsell.local>
+Date: Mon, 30 Nov 2026 22:50:00 -0300
+Subject: [PATCH] callsell: overcommit agressivo com ASR zero / arranque frio
+
+Quando ASR=0 (só Failure/NoAnswer) o fator caía para 1.0 e o discador
+ficava 1 chamada por agente. Agora usa forzar_sobrecolocar / factor_arranque.
+
+--- a/CampaignProcess.class.php	2026-11-30 22:47:54.997841122 -0300
++++ b/CampaignProcess.class.php	2026-11-30 22:47:54.998841137 -0300
+@@ -2387,33 +2387,52 @@
+         $tupla = $recordset->fetch(PDO::FETCH_ASSOC);
+         $recordset->closeCursor();
+ 
+-        $fFactor = 1.0;
+-        if ($tupla['total'] >= 10 && $tupla['exito'] > 0) {
+-            $iMaxPorAgente = (int)$this->_configDB->dialer_forzar_sobrecolocar;
+-            if ($iMaxPorAgente <= 1) $iMaxPorAgente = 5;
+-            $fASR = $tupla['exito'] / $tupla['total'];
++        $iMaxPorAgente = (int)$this->_configDB->dialer_forzar_sobrecolocar;
++        if ($iMaxPorAgente <= 1) $iMaxPorAgente = 5;
++        $iArranque = (int)$this->_configDB->dialer_factor_arranque;
++        if ($iArranque <= 0) $iArranque = 3;
++        $iMinMuestras = (int)$this->_configDB->dialer_min_muestras_asr;
++        if ($iMinMuestras <= 0) $iMinMuestras = 50;
++
++        $iTotal = (int)$tupla['total'];
++        $iExito = (int)$tupla['exito'];
++        $fASR = ($iTotal > 0) ? ($iExito / $iTotal) : 0.0;
++
++        /* ASR=0 (só Failure/NoAnswer) ou história curta NÃO pode cair em 1.0:
++         * isso vira discagem 1:1 e o agente fica ocioso. Sem sucesso → máximo
++         * agressivo; sem amostra → fator de arranque.
++         * EN: ASR=0 (only Failure/NoAnswer) or short history must NOT fall
++         * back to 1.0 (progressive 1:1). No success → max aggressiveness;
++         * no samples → startup factor. */
++        if ($iTotal < 10) {
++            $fFactor = (float)$iArranque;
++        } elseif ($iExito <= 0) {
++            $fFactor = (float)$iMaxPorAgente;
++        } else {
+             $fFactor = min((float)$iMaxPorAgente, 1.0 / $fASR);
+-            // Arranque / troca de campanha: limita o fator até haver amostra estável
+-            $iMinMuestras = (int)$this->_configDB->dialer_min_muestras_asr;
+-            if ($iMinMuestras <= 0) $iMinMuestras = 50;
+-            if ((int)$tupla['total'] < $iMinMuestras) {
+-                $iArranque = (int)$this->_configDB->dialer_factor_arranque;
+-                if ($iArranque <= 0) $iArranque = 3;
+-                if ($fFactor > $iArranque) $fFactor = (float)$iArranque;
+-            }
+-            if ($this->DEBUG) {
+-                if ($this->DEBUG) $this->_log->output("DEBUG: ".__METHOD__." (campaign $campaignId) ".
+-                    "in the last $iVentanaHistoria sec. {$tupla['exito']} of {$tupla['total']} ".
+-                    "calls succeeded (ASR=".sprintf('%.2f', $fASR * 100)."%), ".
+-                    "max per agent=$iMaxPorAgente, factor=".sprintf('%.2f', $fFactor)." | ".
+-                    "(campaña $campaignId) en los últimos $iVentanaHistoria seg. ".
+-                    "{$tupla['exito']} de {$tupla['total']} llamadas con éxito, factor=".sprintf('%.2f', $fFactor));
+-            }
++        }
++
++        // Até amostra estável, limita pelo fator de arranque (anti-avalanche)
++        if ($iTotal < $iMinMuestras && $fFactor > $iArranque) {
++            $fFactor = (float)$iArranque;
++        }
++
++        if ($this->DEBUG) {
++            $this->_log->output("DEBUG: ".__METHOD__." (campaign $campaignId) ".
++                "in the last $iVentanaHistoria sec. $iExito of $iTotal ".
++                "calls succeeded (ASR=".sprintf('%.2f', $fASR * 100)."%), ".
++                "max per agent=$iMaxPorAgente, startup=$iArranque, factor=".sprintf('%.2f', $fFactor)." | ".
++                "(campaña $campaignId) en los últimos $iVentanaHistoria seg. ".
++                "$iExito de $iTotal llamadas con éxito, factor=".sprintf('%.2f', $fFactor));
+         }
+         $this->_cacheFactorSobrecolocacion[$campaignId] = array($iAhora, $fFactor);
+         return $fFactor;
++    }
+ 
+-
++    /**
++     * Teto bruto da campanha: max_canales da UI, ou dialer.max_canales_default
++     * quando 0/NULL (nunca mais PHP_INT_MAX).
++     */
+     private function _resolverMaxCanalesCampania($maxCanales)
+     {
+         if (!is_null($maxCanales) && (int)$maxCanales > 0) return (int)$maxCanales;

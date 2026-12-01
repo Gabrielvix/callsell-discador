@@ -1,0 +1,8 @@
+[database]
+dbhost=localhost
+dbuser=callcenter
+dbpass=callcenter
+
+[eccp]
+tls_cert=/etc/issabel/dialer/eccp.pem
+tls_key=/etc/issabel/dialer/eccp.key

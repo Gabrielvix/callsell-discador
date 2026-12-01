@@ -1,0 +1,11 @@
+*.log
+*.pid
+dialerd.conf
+*.pem
+*.key
+modules/campaign_out/tmp/uploads/*
+!modules/campaign_out/tmp/uploads/.gitkeep
+modules/**/templates_c/
+.DS_Store
+*~
+.patch-tmp/

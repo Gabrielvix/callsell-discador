@@ -1,5 +1,5 @@
 #!/bin/bash
-# CallSell Discador - instala/atualiza o discador Issabel 5 com as correções CallSell.
+# CallSell Discador - discador + módulos Issabel 5 (campaign_out, tabulação, reciclar).
 #
 #   curl -fsSL https://raw.githubusercontent.com/${CALLSELL_GITHUB:-Gabrielvix/callsell-discador}/main/install.sh | bash -s -- [opções]
 #
@@ -8,11 +8,16 @@
 #   --reiniciar           Reinicia o issabeldialer (e o MariaDB se o .cnf mudou) ao final.
 #                         ATENÇÃO: reiniciar o discador desloga os agentes. Use fora do expediente.
 #   --sem-mariadb-cnf     Não instala o tuning do MariaDB
+#   --com-modulos         Instala campaign_out + agent_console (tabulação) + reciclar
+#   --all                 Discador (patches/SQL) + módulos (--com-modulos)
+#   --with-cron           Com --com-modulos/--all: cron do agent guard
+#   --with-amd            Com --com-modulos/--all: dialplan [campaign-amd]
+#   --so-modulos          Só módulos (não aplica patches do discador)
 #   --rollback DIR        Restaura o backup DIR (/var/backups/callsell-discador/<data>)
 #   -h, --help            Ajuda
 set -euo pipefail
 
-CALLSELL_VERSION="1.2.0"
+CALLSELL_VERSION="1.3.0"
 CALLSELL_GITHUB="${CALLSELL_GITHUB:-Gabrielvix/callsell-discador}"
 CALLSELL_REF="${CALLSELL_REF:-main}"
 UPSTREAM_URL="https://github.com/ISSABELPBX/callcenter-issabel5.git"
@@ -23,6 +28,8 @@ CNF_DEST="/etc/my.cnf.d/99-callsell.cnf"
 
 MODE="apply"; RESTART=false; WITH_CNF=true; ROLLBACK_DIR=""
 CNF_CHANGED=false
+WITH_MODULES=false; ONLY_MODULES=false
+MOD_CRON=false; MOD_AMD=false
 
 log()  { echo -e "\033[1;32m[callsell]\033[0m $*"; }
 warn() { echo -e "\033[1;33m[callsell] AVISO:\033[0m $*" >&2; }
@@ -31,10 +38,15 @@ die()  { echo -e "\033[1;31m[callsell] ERRO:\033[0m $*" >&2; exit 1; }
 usage() {
     cat <<EOF
 CallSell Discador $CALLSELL_VERSION
-Uso: install.sh [--check] [--reiniciar] [--sem-mariadb-cnf] [--rollback DIR]
+Uso: install.sh [opções]
   --check            só verifica, não altera nada
   --reiniciar        reinicia issabeldialer (e MariaDB se o .cnf mudou); desloga agentes
   --sem-mariadb-cnf  não instala o tuning do MariaDB
+  --com-modulos      campaign_out + agent_console (tabulação) + reciclar
+  --all              discador + módulos (recomendado em servidor novo)
+  --so-modulos       só módulos WWW (sem patches do discador)
+  --with-cron        + cron agent guard (com módulos)
+  --with-amd         + dialplan [campaign-amd] (com módulos)
   --rollback DIR     restaura um backup de $BACKUP_ROOT
 EOF
 }
@@ -45,6 +57,11 @@ parse_args() {
             --check) MODE="check" ;;
             --reiniciar) RESTART=true ;;
             --sem-mariadb-cnf) WITH_CNF=false ;;
+            --com-modulos) WITH_MODULES=true ;;
+            --all) WITH_MODULES=true ;;
+            --so-modulos) ONLY_MODULES=true; WITH_MODULES=true ;;
+            --with-cron) MOD_CRON=true ;;
+            --with-amd) MOD_AMD=true ;;
             --rollback) MODE="rollback"; ROLLBACK_DIR="${2:-}"; shift ;;
             -h|--help) usage; exit 0 ;;
             *) die "opção desconhecida: $1" ;;
@@ -56,15 +73,29 @@ parse_args() {
 # Diretório do pacote: o checkout local, ou um download do GitHub quando executado via curl | bash.
 resolve_pkg_dir() {
     local self="${BASH_SOURCE[0]:-}"
-    if [ -n "$self" ] && [ -f "$self" ] && ls "$(dirname "$self")"/patches/dialer/*.patch >/dev/null 2>&1; then
-        PKG_DIR="$(cd "$(dirname "$self")" && pwd)"
-        return
+    if [ -n "$self" ] && [ -f "$self" ]; then
+        local dir; dir="$(cd "$(dirname "$self")" && pwd)"
+        if ls "$dir"/patches/dialer/*.patch >/dev/null 2>&1 || [ -d "$dir/modules/campaign_out" ]; then
+            PKG_DIR="$dir"
+            return
+        fi
     fi
     PKG_DIR="/usr/src/callsell-discador"
     log "Baixando pacote ${CALLSELL_GITHUB}@${CALLSELL_REF} em ${PKG_DIR}"
     command -v git >/dev/null || dnf -y install git
     rm -rf "$PKG_DIR"
     git clone -q --depth 1 -b "$CALLSELL_REF" "https://github.com/${CALLSELL_GITHUB}.git" "$PKG_DIR"
+}
+
+install_modules() {
+    $WITH_MODULES || return 0
+    local args=()
+    [ "$MODE" = "check" ] && args+=(--check)
+    $MOD_CRON && args+=(--with-cron)
+    $MOD_AMD && args+=(--with-amd)
+    [ -x "$PKG_DIR/scripts/install-modules.sh" ] || chmod +x "$PKG_DIR/scripts/install-modules.sh"
+    log "Instalando módulos CallSell (campaign_out / agent_console / reciclar)..."
+    bash "$PKG_DIR/scripts/install-modules.sh" "${args[@]+"${args[@]}"}"
 }
 
 preflight() {
@@ -212,12 +243,20 @@ main() {
     if [ "$MODE" = "rollback" ]; then rollback; exit 0; fi
     resolve_pkg_dir
     log "CallSell Discador $CALLSELL_VERSION (modo: $MODE)"
+
+    if $ONLY_MODULES; then
+        install_modules
+        log "concluído (somente módulos)"
+        exit 0
+    fi
+
     install_base_dialer
     [ "$MODE" = "apply" ] && backup
     apply_patches
     apply_sql
     apply_mariadb_cnf
     apply_cel_retencao
+    install_modules
     restart_services
     log "concluído"
 }
