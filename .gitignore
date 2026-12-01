@@ -9,3 +9,5 @@ modules/**/templates_c/
 .DS_Store
 *~
 .patch-tmp/
+*.bak*
+*.broken-*
