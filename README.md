@@ -4,7 +4,7 @@ Pacote único para replicar no Issabel 5 (Rocky 8 / Asterisk 16):
 
 - **Discador** — patches de agressividade, preditivo, tetos de segurança, ASR=0
 - **campaign_out** — campanha de saída, upload planilha/CSV, tabulação, schema
-- **agent_console** — console do agente com **tabulação** (sem webphone embutido)
+- **agent_console** — console do agente **sem popup de classificação** e sem webphone embutido
 - **reciclar** — app `/reciclar` por status/tabulação
 
 Upstream do discador fixado em `callcenter-issabel5` commit `7b1b772` (v5.5.40).
@@ -53,7 +53,7 @@ bash scripts/install-modules.sh --with-cron
 | Pasta | Conteúdo |
 |--------|-----------|
 | `modules/campaign_out/` | Upload Spreadsheet/CSV, `paloSantoUploadGuard`, disposition, schema SQL |
-| `modules/agent_console/` | Tabulação no painel do agente (**sem** pasta `webphone/`) |
+| `modules/agent_console/` | Console sem webphone; popup de classificação **desligado** (`ENABLE_CALL_DISPOSITION=false`) |
 | `modules/reciclar/` | App em `/reciclar` (ícone na lista de campanhas) |
 | `modules/dialer-files/` | Snapshot do discador desta referência (diagnóstico / fallback) |
 | `patches/dialer/` | Série `0001`…`0008` aplicada sobre o upstream |
@@ -70,16 +70,16 @@ Arquivos críticos validados na instalação dos módulos:
 
 Em **Call Center > Configuração**:
 
-- **Force more calls per agent** → `dialer.forzar_sobrecolocar` (ex.: 12)
+- **Force more calls per agent** → `dialer.forzar_sobrecolocar` (padrão do pacote: **17**)
 - **Overcommit** ligado
 - **Predictive** ligado
 
 Tetos (`valor_config`):
 
-- `dialer.max_canales_globales` (padrão pacote: 100 — subir após upgrade de CPU)
-- `dialer.max_canales_default` (quando campanha tem `max_canales=0`)
-- `dialer.max_originate_ciclo` (CPS por ciclo ~3s)
-- `dialer.factor_arranque` / `dialer.min_muestras_asr` (arranque frio)
+- `dialer.max_canales_globales` (padrão: **100** — subir depois de upgrade de CPU)
+- `dialer.max_canales_default` (padrão: **80** quando a campanha tem `max_canales=0`)
+- `dialer.max_originate_ciclo` (padrão: **30** originates por ciclo de ~3s)
+- `dialer.factor_arranque` **10** / `dialer.min_muestras_asr` **30** (arranque frio)
 
 Patch `0008`: com ASR ~0% o fator **não** cai mais para 1:1; usa arranque / forzar.
 
@@ -91,6 +91,19 @@ Patch `0008`: com ASR ~0% o fator **não** cai mais para 1:1; usa arranque / for
 - AMD só com `--with-amd` e não sobrescreve `[campaign-amd]` custom
 - `dialerd.conf` local **não** é sobrescrito pelos patches
 - Uploads existentes de `campaign_out/tmp/uploads` são preservados
+- `INSERT IGNORE` em `valor_config` não sobrescreve valor que o operador já gravou
+- Rota de saída: corrige o destino de congestionamento que o Issabel gravava vazio
+- `trunkbalance` só é desativado quando o módulo está ligado **e** a tabela não tem regra
+
+## O que uma instalação `--all` aplica
+
+1. Patches `0001`–`0008` do discador (o `0008` não volta a 1 chamada por agente quando o ASR é zero)
+2. Índices e defaults: overcommit ligado, 17 chamadas por agente, teto global 100, 30 originates por ciclo
+3. `campaign_out` com `paloSantoUploadGuard` e schema de tabulação
+4. `agent_console` com a classificação ao fim da chamada desligada
+5. App `/reciclar`
+6. Correção do destino de congestionamento em Rotas de Saída
+7. Desativação do `trunkbalance` vazio (ele dispara um PHP em toda chamada)
 
 ## Softphone (WebRTC)
 

@@ -17,7 +17,7 @@
 #   -h, --help            Ajuda
 set -euo pipefail
 
-CALLSELL_VERSION="1.3.0"
+CALLSELL_VERSION="1.4.0"
 CALLSELL_GITHUB="${CALLSELL_GITHUB:-Gabrielvix/callsell-discador}"
 CALLSELL_REF="${CALLSELL_REF:-main}"
 UPSTREAM_URL="https://github.com/ISSABELPBX/callcenter-issabel5.git"
@@ -136,13 +136,36 @@ backup() {
     log "Backup em $BACKUP_DIR"
 }
 
+# Código já contém o patch (aplicado à mão antes do registro em .callsell-patches).
+patch_already_in_tree() {
+    local name="$1"
+    case "$name" in
+        0008-callsell-overcommit-agressivo-asr-zero.patch)
+            grep -q 'ASR=0' "$DIALER_DIR/CampaignProcess.class.php" 2>/dev/null
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
 # Os patches formam uma série (cada um depende dos anteriores). A série pendente é
 # aplicada e validada numa cópia temporária; só depois toca o diretório real.
 apply_patches() {
     local state="$DIALER_DIR/.callsell-patches" p name pending=()
     for p in "$PKG_DIR"/patches/dialer/*.patch; do
         name="$(basename "$p")"
-        grep -qxF "$name" "$state" 2>/dev/null && { log "patch já aplicado: $name"; continue; }
+        if grep -qxF "$name" "$state" 2>/dev/null; then
+            log "patch já aplicado: $name"
+            continue
+        fi
+        if patch_already_in_tree "$name"; then
+            if [ "$MODE" != "check" ]; then
+                echo "$name" >> "$state"
+            fi
+            log "patch já presente no código, registrado: $name"
+            continue
+        fi
         pending+=("$p")
     done
     [ ${#pending[@]} -eq 0 ] && { log "nenhum patch pendente"; return; }
@@ -204,6 +227,82 @@ apply_cel_retencao() {
     log "retenção da CEL: $(sed -n 's/^DIAS=//p' /etc/callsell/cel-retencao.conf) dias (/etc/callsell/cel-retencao.conf)"
 }
 
+# Issabel: destino de congestionamento da rota de saída gravava vazio
+# porque page.routing.php lia $_REQUEST[$goto.'0'] e o drawselects já inclui o 0 no nome.
+fix_outbound_congestion() {
+    local f="${WWW_ROOT:-/var/www/html}/admin/modules/core/page.routing.php"
+    [ -f "$f" ] || { warn "page.routing.php não encontrado — pulando correção de congestionamento"; return; }
+    if grep -qF 'isset($_REQUEST[$goto])' "$f"; then
+        log "destino de congestionamento já corrigido"
+        return
+    fi
+    if ! grep -qF "\$dest = \$goto ? \$_REQUEST[\$goto . '0'] : '';" "$f"; then
+        warn "page.routing.php sem o trecho esperado — congestionamento não alterado"
+        return
+    fi
+    if [ "$MODE" = "check" ]; then
+        log "[check] corrigiria destino de congestionamento em page.routing.php"
+        return
+    fi
+    python3 - "$f" <<'PY'
+import pathlib, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text()
+old = "$dest = $goto ? $_REQUEST[$goto . '0'] : '';"
+new = (
+    "$dest = ($goto !== '' && isset($_REQUEST[$goto]))\n"
+    "    ? $_REQUEST[$goto]\n"
+    "    : (($goto !== '' && isset($_REQUEST[$goto . '0'])) ? $_REQUEST[$goto . '0'] : '');"
+)
+if old not in text:
+    sys.exit(2)
+path.write_text(text.replace(old, new, 1))
+PY
+    log "destino de congestionamento corrigido em $f"
+}
+
+# trunkbalance vazio executa um PHP em toda saída e satura CPU. Só desliga se não houver regra.
+disable_empty_trunkbalance() {
+    local enabled count
+    enabled="$(sql -N asterisk -e "SELECT enabled FROM modules WHERE modulename='trunkbalance'" 2>/dev/null || true)"
+    if [ -z "${enabled:-}" ]; then
+        log "trunkbalance não instalado"
+        return
+    fi
+    count="$(sql -N asterisk -e "SELECT COUNT(*) FROM trunkbalance" 2>/dev/null || true)"
+    if [ -z "${count:-}" ]; then
+        warn "não foi possível ler asterisk.trunkbalance — módulo mantido"
+        return
+    fi
+    if [ "$count" != "0" ]; then
+        log "trunkbalance com $count regra(s) — mantido ativo"
+        return
+    fi
+    if [ "$enabled" = "0" ]; then
+        log "trunkbalance já desativado (sem regras)"
+        return
+    fi
+    if [ "$MODE" = "check" ]; then
+        log "[check] desativaria trunkbalance (habilitado e sem regras)"
+        return
+    fi
+    [ -x /var/lib/asterisk/bin/module_admin ] || { warn "module_admin ausente — trunkbalance não desativado"; return; }
+    log "Desativando trunkbalance vazio"
+    /var/lib/asterisk/bin/module_admin disable trunkbalance
+    if [ -x /var/lib/asterisk/bin/retrieve_conf ]; then
+        /var/lib/asterisk/bin/retrieve_conf >/dev/null
+    fi
+    if command -v asterisk >/dev/null; then
+        asterisk -rx "dialplan reload" >/dev/null || warn "dialplan reload falhou após desativar trunkbalance"
+    fi
+    log "trunkbalance desativado"
+}
+
+apply_platform_fixes() {
+    fix_outbound_congestion
+    disable_empty_trunkbalance
+}
+
 restart_services() {
     [ "$MODE" = "check" ] && return
     if ! $RESTART; then
@@ -246,6 +345,7 @@ main() {
 
     if $ONLY_MODULES; then
         install_modules
+        apply_platform_fixes
         log "concluído (somente módulos)"
         exit 0
     fi
@@ -257,6 +357,7 @@ main() {
     apply_mariadb_cnf
     apply_cel_retencao
     install_modules
+    apply_platform_fixes
     restart_services
     log "concluído"
 }

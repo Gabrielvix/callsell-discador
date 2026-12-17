@@ -24,9 +24,9 @@ Trocar de campanha é operação normal do cliente; o sistema precisa sobreviver
 |---|---|---|
 | `dialer.max_canales_default` | 80 | Substitui `max_canales=0/NULL` da campanha |
 | `dialer.max_canales_globales` | 100 | Teto absoluto somando todas as campanhas ativas |
-| `dialer.max_originate_ciclo` | 20 | Máx. originates novos por campanha por ciclo (~3s) |
-| `dialer.factor_arranque` | 3 | Fator máximo até haver ASR estável |
-| `dialer.min_muestras_asr` | 50 | Amostras (30 min) para liberar o fator completo |
+| `dialer.max_originate_ciclo` | 30 | Máx. originates novos por campanha por ciclo (~3s) |
+| `dialer.factor_arranque` | 10 | Fator máximo até haver ASR estável |
+| `dialer.min_muestras_asr` | 30 | Amostras (30 min) para liberar o fator completo |
 
 Orçamento efetivo por ciclo:
 

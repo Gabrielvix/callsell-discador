@@ -260,6 +260,18 @@ verify_required_files() {
         fi
         [ -f "$f" ] || { warn "faltando após install: $f"; missing=1; }
     done
+    local js
+    if [ "$MODE" = "check" ]; then
+        js="$PKG_DIR/modules/agent_console/themes/default/js/javascript.js"
+    else
+        js="$WWW_ROOT/modules/agent_console/themes/default/js/javascript.js"
+    fi
+    if [ -f "$js" ] && grep -q 'ENABLE_CALL_DISPOSITION = false' "$js"; then
+        log "classificação no agent console desligada (ENABLE_CALL_DISPOSITION=false)"
+    else
+        warn "javascript.js sem ENABLE_CALL_DISPOSITION=false — o popup de classificação pode voltar"
+        missing=1
+    fi
     [ "$missing" = 0 ] || die "instalação incompleta — arquivos obrigatórios ausentes"
     log "Arquivos críticos OK (UploadGuard, disposition, agent_console, reciclar)"
 }

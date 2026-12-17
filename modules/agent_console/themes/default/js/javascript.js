@@ -71,7 +71,9 @@ var msgTransferBusy = null;        // Set from server-side translation in agent_
 var msgTransferNoAnswer = null;    // Set from server-side translation in agent_console.tpl
 var msgTransferUnavailable = null; // Set from server-side translation in agent_console.tpl
 
-/* Tabulação (disposition) — sem webphone: abre ao fim da chamada de saída */
+/* Tabulação (disposition) no fim da chamada — desligada a pedido do cliente.
+ * Mantém o código para reativar com ENABLE_CALL_DISPOSITION = true. */
+var ENABLE_CALL_DISPOSITION = false;
 var dispositionCatalog = [];
 var dispositionDialogOpen = false;
 var dispositionAllowClose = false;
@@ -585,38 +587,40 @@ function apply_ui_styles(uidata)
         ]
     });
 
-    $('#issabel-callcenter-disposition').dialog({
-        autoOpen: false,
-        width: 480,
-        modal: true,
-        closeOnEscape: false,
-        dialogClass: 'cc-disposition-required',
-        beforeClose: function() {
-            return dispositionAllowClose;
-        },
-        open: function() {
-            dispositionAllowClose = false;
-            dispositionSaving = false;
-            set_disposition_save_busy(false);
-        },
-        close: function() {
-            dispositionDialogOpen = false;
-            dispositionAllowClose = false;
-            dispositionSaving = false;
-            $('#disposition_code, #disposition_note').prop('disabled', false);
-        },
-        buttons: [
-            {
-                text: uidata['disposition_commit'],
-                click: function() { do_save_disposition(); }
-            }
-        ]
-    });
-    $('#issabel-callcenter-disposition form').on('submit', function(e) {
-        e.preventDefault();
-        do_save_disposition();
-    });
-    load_disposition_catalog();
+    if (ENABLE_CALL_DISPOSITION && $('#issabel-callcenter-disposition').length) {
+        $('#issabel-callcenter-disposition').dialog({
+            autoOpen: false,
+            width: 480,
+            modal: true,
+            closeOnEscape: false,
+            dialogClass: 'cc-disposition-required',
+            beforeClose: function() {
+                return dispositionAllowClose;
+            },
+            open: function() {
+                dispositionAllowClose = false;
+                dispositionSaving = false;
+                set_disposition_save_busy(false);
+            },
+            close: function() {
+                dispositionDialogOpen = false;
+                dispositionAllowClose = false;
+                dispositionSaving = false;
+                $('#disposition_code, #disposition_note').prop('disabled', false);
+            },
+            buttons: [
+                {
+                    text: uidata['disposition_commit'],
+                    click: function() { do_save_disposition(); }
+                }
+            ]
+        });
+        $('#issabel-callcenter-disposition form').on('submit', function(e) {
+            e.preventDefault();
+            do_save_disposition();
+        });
+        load_disposition_catalog();
+    }
 
     externalurl_title = uidata['external_url_tab'];
 }
@@ -1482,6 +1486,9 @@ function resolver_info_chamada_para_disposicao(callinfo)
 
 function processar_encerramento_chamada_saida(callinfo)
 {
+	if (!ENABLE_CALL_DISPOSITION) {
+		return;
+	}
 	var info = resolver_info_chamada_para_disposicao(callinfo);
 	if (!info) {
 		return;
@@ -1537,6 +1544,9 @@ function close_disposition_dialog()
 
 function solicitar_disposicao_chamada_saida(callinfo)
 {
+	if (!ENABLE_CALL_DISPOSITION) {
+		return;
+	}
 	var info = resolver_info_chamada_para_disposicao(callinfo);
 	if (!info || info.calltype !== 'outgoing' || !info.callid) {
 		return;
@@ -1564,6 +1574,9 @@ function solicitar_disposicao_chamada_saida(callinfo)
 
 function preparar_disposicao_ao_desligar()
 {
+	if (!ENABLE_CALL_DISPOSITION) {
+		return;
+	}
 	processar_encerramento_chamada_saida(estadoCliente);
 }
 
